@@ -1,0 +1,13 @@
+[project]
+name = "agentic-sre"
+version = "0.1.0"
+description = "Agentic SRE: AI incident investigation and human-approved remediation"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-v --tb=short"
+markers = [
+    "docker: optional integration tests requiring running Docker Desktop containers",
+]

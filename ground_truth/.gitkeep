@@ -1,0 +1,2 @@
+# Evaluation answer-key JSON files are generated here by faultinjector.
+# Agents in Phases 3+ must NEVER read this folder.

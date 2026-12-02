@@ -1,0 +1,136 @@
+name: agentic-sre
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: shop-postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-shop}
+      POSTGRES_USER: ${POSTGRES_USER:-shopuser}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-shoppass}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./services/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-shopuser} -d ${POSTGRES_DB:-shop}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  inventory:
+    build:
+      context: .
+      dockerfile: services/inventory/Dockerfile
+    image: agentic-sre/inventory:${SERVICE_VERSION:-v1.0.0}
+    container_name: shop-inventory
+    environment:
+      SERVICE_VERSION: ${SERVICE_VERSION:-v1.0.0}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DATABASE_URL: ${DATABASE_URL:-postgresql://shopuser:shoppass@postgres:5432/shop}
+    ports:
+      - "8001:8001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    mem_limit: 256m
+    restart: unless-stopped
+
+  payments:
+    build:
+      context: .
+      dockerfile: services/payments/Dockerfile
+    image: agentic-sre/payments:${SERVICE_VERSION:-v1.0.0}
+    container_name: shop-payments
+    environment:
+      SERVICE_VERSION: ${SERVICE_VERSION:-v1.0.0}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    ports:
+      - "8002:8002"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    mem_limit: 256m
+    restart: unless-stopped
+
+  checkout:
+    build:
+      context: .
+      dockerfile: services/checkout/Dockerfile
+    image: agentic-sre/checkout:${SERVICE_VERSION:-v1.0.0}
+    container_name: shop-checkout
+    environment:
+      SERVICE_VERSION: ${SERVICE_VERSION:-v1.0.0}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      INVENTORY_URL: http://inventory:8001
+      PAYMENTS_URL: http://payments:8002
+      DATABASE_URL: ${DATABASE_URL:-postgresql://shopuser:shoppass@postgres:5432/shop}
+    ports:
+      - "8003:8003"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      inventory:
+        condition: service_healthy
+      payments:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8003/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    mem_limit: 256m
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: .
+      dockerfile: services/frontend/Dockerfile
+    image: agentic-sre/frontend:${SERVICE_VERSION:-v1.0.0}
+    container_name: shop-frontend
+    environment:
+      SERVICE_VERSION: ${SERVICE_VERSION:-v1.0.0}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      INVENTORY_URL: http://inventory:8001
+      CHECKOUT_URL: http://checkout:8003
+    ports:
+      - "8000:8000"
+    depends_on:
+      inventory:
+        condition: service_healthy
+      checkout:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    mem_limit: 256m
+    restart: unless-stopped
+
+  loadgen:
+    build:
+      context: .
+      dockerfile: services/loadgen/Dockerfile
+    image: agentic-sre/loadgen:${SERVICE_VERSION:-v1.0.0}
+    container_name: shop-loadgen
+    environment:
+      LOADGEN_TARGET_URL: http://frontend:8000
+      LOADGEN_INTERVAL_SECONDS: ${LOADGEN_INTERVAL_SECONDS:-1.0}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    depends_on:
+      frontend:
+        condition: service_healthy
+    mem_limit: 128m
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
