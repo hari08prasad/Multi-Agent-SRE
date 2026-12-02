@@ -82,11 +82,11 @@ The `faultinjector` CLI breaks the shop in 6 repeatable ways via Docker Compose 
 ### The 6 Faults: How to Inject, Observe, and Reset
 1. **`db_pool_exhaustion`** (`checkout` `v2.0.0`):
    - **Inject**: `.\.venv\Scripts\python.exe -m faultinjector inject db_pool_exhaustion`
-   - **Observe**: `docker compose logs -f --tail=20 checkout` (shows `Database connection pool exhausted`), `curl.exe -s http://localhost:8003/health` (degraded `503`), and `curl.exe -s http://localhost:8000/metrics | Select-String "http_request_errors_total"`.
+   - **Observe**: `docker compose logs -f --tail=20 checkout` (shows `Timed out waiting for database connection from pool`), `curl.exe -s http://localhost:8003/health` (degraded `503`), and `curl.exe -s http://localhost:8000/metrics | Select-String "http_request_errors_total"`.
    - **Reset**: `.\.venv\Scripts\python.exe -m faultinjector reset`
-2. **`memory_leak`** (`payments` `96m` limit):
+2. **`memory_leak`** (`payments` `160m` limit):
    - **Inject**: `.\.venv\Scripts\python.exe -m faultinjector inject memory_leak`
-   - **Observe**: Poll `curl.exe -s http://localhost:8002/metrics | Select-String "process_memory_bytes"` (RSS climbs ~12 MB/s), and `docker inspect shop-payments --format "{{.RestartCount}} OOMKilled={{.State.OOMKilled}}"` (OOM-kills at 96m and restarts).
+   - **Observe**: Poll `curl.exe -s http://localhost:8002/metrics | Select-String "process_memory_bytes"` and `docker stats shop-payments --no-stream` (memory climbs steadily from ~65 MiB to 160 MiB over ~90s), `docker inspect shop-payments --format "Restarts={{.RestartCount}} OOMKilled={{.State.OOMKilled}}"` (~3 restarts in 5 minutes), and `docker events --since 10m --filter container=shop-payments --filter event=oom`.
    - **Reset**: `.\.venv\Scripts\python.exe -m faultinjector reset`
 3. **`crash_loop`** (`inventory` bad `DATABASE_URL`):
    - **Inject**: `.\.venv\Scripts\python.exe -m faultinjector inject crash_loop`

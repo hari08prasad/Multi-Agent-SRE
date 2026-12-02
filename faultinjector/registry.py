@@ -39,7 +39,7 @@ FAULTS: dict[str, FaultSpec] = {
         root_cause=RootCause(
             category="memory_leak",
             explanation=(
-                "Payments continuously retains memory (~1 MiB per 0.9s) in an unbounded "
+                "Payments continuously retains memory (~1 MiB per 0.8s) in an unbounded "
                 "background response cache until hitting its 160m mem_limit (~90s), "
                 "getting OOM-killed (exit 137) and restarting."
             ),
@@ -53,7 +53,7 @@ FAULTS: dict[str, FaultSpec] = {
         env_overrides={
             "FAULT_MEMORY_LEAK": "true",
             "MEMORY_LEAK_CHUNK_KB": "1024",
-            "MEMORY_LEAK_INTERVAL_SECONDS": "0.9",
+            "MEMORY_LEAK_INTERVAL_SECONDS": "0.8",
         },
         mem_limit="160m",
         memswap_limit="160m",

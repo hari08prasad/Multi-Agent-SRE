@@ -18,7 +18,7 @@ from services.common.app_factory import create_service_app
 ARTIFICIAL_DELAY_MS = float(os.getenv("ARTIFICIAL_DELAY_MS", "0"))
 FAULT_MEMORY_LEAK = os.getenv("FAULT_MEMORY_LEAK", "false").lower() == "true"
 MEMORY_LEAK_CHUNK_KB = max(64, int(os.getenv("MEMORY_LEAK_CHUNK_KB", "1024")))
-MEMORY_LEAK_INTERVAL_SECONDS = max(0.1, float(os.getenv("MEMORY_LEAK_INTERVAL_SECONDS", "0.9")))
+MEMORY_LEAK_INTERVAL_SECONDS = max(0.1, float(os.getenv("MEMORY_LEAK_INTERVAL_SECONDS", "0.8")))
 _RESPONSE_CACHE: list[bytearray] = []
 
 

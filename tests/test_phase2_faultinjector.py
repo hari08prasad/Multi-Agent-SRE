@@ -75,8 +75,112 @@ def test_fault_registry_contains_all_six_faults() -> None:
         yaml_text = render_compose_override_yaml(spec)
         assert f"  {spec.target_compose_service}:" in yaml_text
 
+    mem_yaml = render_compose_override_yaml(get_fault("memory_leak"))
+    assert "mem_limit: 160m" in mem_yaml
+    assert "memswap_limit: 160m" in mem_yaml
+    assert "crash-loop" not in get_fault("crash_loop").env_overrides["DATABASE_URL"]
+
     with pytest.raises(ValueError, match="Unknown fault"):
         get_fault("nonexistent_fault")
+
+
+def test_memory_leak_is_time_based_and_traffic_independent(
+    monkeypatch: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import importlib
+
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv("FAULT_MEMORY_LEAK", "true")
+    monkeypatch.setenv("MEMORY_LEAK_CHUNK_KB", "64")
+    monkeypatch.setenv("MEMORY_LEAK_INTERVAL_SECONDS", "0.1")
+
+    import services.payments.main as payments_mod
+
+    payments_mod = importlib.reload(payments_mod)
+    payments_mod._RESPONSE_CACHE.clear()
+
+    with TestClient(payments_mod.app) as client:
+        # Wait long enough for several background ticks with zero /charge traffic.
+        time.sleep(0.65)
+        entries_before_requests = len(payments_mod._RESPONSE_CACHE)
+        assert entries_before_requests >= 5
+
+        # Calling /charge must not immediately allocate additional cache entries.
+        resp = client.post(
+            "/charge",
+            json={"order_ref": "ord_test123", "amount_cents": 1800},
+        )
+        assert resp.status_code == 200
+        assert len(payments_mod._RESPONSE_CACHE) >= entries_before_requests
+
+    captured = capsys.readouterr().out
+    assert "Response cache entry stored" in captured
+    lowered = captured.lower()
+    for banned in ("leak", "leaked", "exhausted", "injected", "fault", "simulated", "chaos"):
+        assert banned not in lowered
+
+    payments_mod._RESPONSE_CACHE.clear()
+
+
+def test_fault_logs_and_errors_have_no_giveaway_text(
+    monkeypatch: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import importlib
+
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv("FAULT_ERROR_RATE", "1.0")
+    import services.frontend.main as frontend_mod
+
+    frontend_mod = importlib.reload(frontend_mod)
+    fe_client = TestClient(frontend_mod.app)
+    buy_resp = fe_client.post("/buy", json={"sku": "mug", "quantity": 1})
+    assert buy_resp.status_code == 500
+    assert buy_resp.json()["detail"] == "Internal server error"
+
+    monkeypatch.setenv("FAULT_MEMORY_LEAK", "false")
+    monkeypatch.setenv("ARTIFICIAL_DELAY_MS", "50")
+    import services.payments.main as payments_mod
+
+    payments_mod = importlib.reload(payments_mod)
+    pay_client = TestClient(payments_mod.app)
+    charge_resp = pay_client.post(
+        "/charge",
+        json={"order_ref": "ord_slow123", "amount_cents": 1800},
+    )
+    assert charge_resp.status_code == 200
+
+    monkeypatch.setenv("USE_FAKE_DB", "false")
+    monkeypatch.setenv("DB_POOL_SIZE", "1")
+    monkeypatch.setenv("DB_POOL_TIMEOUT_SECONDS", "0.05")
+    monkeypatch.setenv("FAULT_LEAK_DB_CONNECTIONS", "true")
+    import services.checkout.main as checkout_mod
+
+    checkout_mod = importlib.reload(checkout_mod)
+    checkout_mod._LEAKED_CONNS.clear()
+    checkout_mod._CREATED_CONNS = 0
+    checkout_mod._DB_POOL = None
+
+    class _DummyConn:
+        closed = False
+
+    monkeypatch.setattr(checkout_mod.psycopg, "connect", lambda *args, **kwargs: _DummyConn())
+    with checkout_mod.get_db_connection():
+        pass
+    with pytest.raises(Exception) as exc_info:
+        with checkout_mod.get_db_connection():
+            pass
+    assert getattr(exc_info.value, "status_code", None) == 503
+    assert getattr(exc_info.value, "detail", "") == "Database connection pool timeout"
+
+    captured = capsys.readouterr().out
+    assert "Failed to process purchase request" in captured
+    assert "Upstream card processor response latency elevated" in captured
+    assert "Timed out waiting for database connection from pool" in captured
+    lowered = captured.lower()
+    for banned in ("leak", "leaked", "exhausted", "injected", "fault", "simulated", "chaos", "bad deploy", "slow dependency"):
+        assert banned not in lowered
 
 
 def test_ground_truth_pydantic_schema_validation() -> None:

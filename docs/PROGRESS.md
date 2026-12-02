@@ -36,3 +36,7 @@
 ### Why it was designed this way
 - **Compose overrides + env vars**: Keeps faults reversible via `reset` without mutating source code at runtime, and uses `--no-deps` during injection so deliberately unhealthy containers (like `crash_loop`) do not hang Compose startup.
 - **Per-service targeted rebuilds**: Reuses Docker build cache and only rebuilds the single affected service when needed, keeping `inject` and `reset` fast.
+
+### Phase 2 Quality Fixes
+- **Time-based, traffic-independent `memory_leak`**: Moved `payments` memory growth to a background daemon thread (`1024 KiB` every `0.8s`) allocating non-zero resident pages (`bytearray(b"\x01") * size`) so `process_memory_bytes` and `docker stats` climb smoothly regardless of traffic. Raised `memory_leak` `mem_limit` (and `memswap_limit`) from `96m` to `160m` because the healthy `payments` baseline is ~64.5 MiB and needed headroom for a ~90s climb (~3 restarts in 5 minutes) instead of a ~20s crash loop.
+- **Removed root-cause giveaway text across all 6 faults**: Replaced explicit fault terms (`leak`, `leaked`, `exhausted`, `simulated`, `bad deploy`, `slow dependency`, `crash-loop`) in service logs, HTTP error details, and extra fields with realistic operational messages (`"Response cache entry stored"`, `"Timed out waiting for database connection from pool"`, `"Upstream card processor response latency elevated"`, plain HTTP `500` `"Internal server error"`).
