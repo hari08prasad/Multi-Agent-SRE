@@ -91,9 +91,9 @@ def test_memory_leak_is_time_based_and_traffic_independent(
 
     from fastapi.testclient import TestClient
 
-    monkeypatch.setenv("FAULT_MEMORY_LEAK", "true")
-    monkeypatch.setenv("MEMORY_LEAK_CHUNK_KB", "64")
-    monkeypatch.setenv("MEMORY_LEAK_INTERVAL_SECONDS", "0.1")
+    monkeypatch.setenv("RESPONSE_CACHE_ENABLED", "true")
+    monkeypatch.setenv("RESPONSE_CACHE_BLOCK_KB", "64")
+    monkeypatch.setenv("RESPONSE_CACHE_INTERVAL_SECONDS", "0.1")
 
     import services.payments.main as payments_mod
 
@@ -130,7 +130,7 @@ def test_fault_logs_and_errors_have_no_giveaway_text(
 
     from fastapi.testclient import TestClient
 
-    monkeypatch.setenv("FAULT_ERROR_RATE", "1.0")
+    monkeypatch.setenv("PURCHASE_ERROR_RATE", "1.0")
     import services.frontend.main as frontend_mod
 
     frontend_mod = importlib.reload(frontend_mod)
@@ -139,8 +139,8 @@ def test_fault_logs_and_errors_have_no_giveaway_text(
     assert buy_resp.status_code == 500
     assert buy_resp.json()["detail"] == "Internal server error"
 
-    monkeypatch.setenv("FAULT_MEMORY_LEAK", "false")
-    monkeypatch.setenv("ARTIFICIAL_DELAY_MS", "50")
+    monkeypatch.setenv("RESPONSE_CACHE_ENABLED", "false")
+    monkeypatch.setenv("PAYMENT_GATEWAY_DELAY_MS", "50")
     import services.payments.main as payments_mod
 
     payments_mod = importlib.reload(payments_mod)
@@ -154,7 +154,7 @@ def test_fault_logs_and_errors_have_no_giveaway_text(
     monkeypatch.setenv("USE_FAKE_DB", "false")
     monkeypatch.setenv("DB_POOL_SIZE", "1")
     monkeypatch.setenv("DB_POOL_TIMEOUT_SECONDS", "0.05")
-    monkeypatch.setenv("FAULT_LEAK_DB_CONNECTIONS", "true")
+    monkeypatch.setenv("DB_POOL_RETAIN_CONNECTIONS", "true")
     import services.checkout.main as checkout_mod
 
     checkout_mod = importlib.reload(checkout_mod)

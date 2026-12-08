@@ -1,0 +1,21 @@
+{
+  "case_id": "case_b14",
+  "changes": [
+    {
+      "timestamp": "2026-12-02T05:02:30+00:00",
+      "service": "inventory",
+      "change_type": "resource_limit",
+      "summary": "inventory memory limit 256m -> 384m",
+      "before": "256m",
+      "after": "384m"
+    },
+    {
+      "timestamp": "2026-12-02T05:03:30+00:00",
+      "service": "checkout",
+      "change_type": "config",
+      "summary": "checkout env var DB_POOL_SIZE changed 5 -> 1",
+      "before": "5",
+      "after": "1"
+    }
+  ]
+}

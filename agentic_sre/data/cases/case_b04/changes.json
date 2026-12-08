@@ -1,0 +1,13 @@
+{
+  "case_id": "case_b04",
+  "changes": [
+    {
+      "timestamp": "2026-12-01T19:02:30+00:00",
+      "service": "payments",
+      "change_type": "config",
+      "summary": "payments env var PAYMENT_GATEWAY_DELAY_MS changed 0 -> 2500",
+      "before": "0",
+      "after": "2500"
+    }
+  ]
+}

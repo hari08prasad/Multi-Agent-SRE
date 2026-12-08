@@ -14,11 +14,13 @@ from pydantic import BaseModel, Field
 
 from services.common.app_factory import create_service_app
 
-# Fault-injection knobs (disabled by default at v1 baseline).
-ARTIFICIAL_DELAY_MS = float(os.getenv("ARTIFICIAL_DELAY_MS", "0"))
-FAULT_MEMORY_LEAK = os.getenv("FAULT_MEMORY_LEAK", "false").lower() == "true"
-MEMORY_LEAK_CHUNK_KB = max(64, int(os.getenv("MEMORY_LEAK_CHUNK_KB", "1024")))
-MEMORY_LEAK_INTERVAL_SECONDS = max(0.1, float(os.getenv("MEMORY_LEAK_INTERVAL_SECONDS", "0.8")))
+# Runtime configuration knobs (disabled by default at v1 baseline).
+PAYMENT_GATEWAY_DELAY_MS = float(os.getenv("PAYMENT_GATEWAY_DELAY_MS", "0"))
+RESPONSE_CACHE_ENABLED = os.getenv("RESPONSE_CACHE_ENABLED", "false").lower() == "true"
+RESPONSE_CACHE_BLOCK_KB = max(64, int(os.getenv("RESPONSE_CACHE_BLOCK_KB", "1024")))
+RESPONSE_CACHE_INTERVAL_SECONDS = max(
+    0.1, float(os.getenv("RESPONSE_CACHE_INTERVAL_SECONDS", "0.8"))
+)
 _RESPONSE_CACHE: list[bytearray] = []
 
 
@@ -35,8 +37,8 @@ def _retain_cache_entry(chunk_kb: int) -> int:
 def _cache_growth_loop(stop_event: threading.Event) -> None:
     """Background timer that grows the in-memory response cache independently of traffic."""
     tick = 0
-    while not stop_event.wait(MEMORY_LEAK_INTERVAL_SECONDS):
-        entry_count = _retain_cache_entry(MEMORY_LEAK_CHUNK_KB)
+    while not stop_event.wait(RESPONSE_CACHE_INTERVAL_SECONDS):
+        entry_count = _retain_cache_entry(RESPONSE_CACHE_BLOCK_KB)
         tick += 1
         if tick % 5 == 0:
             logger.info(
@@ -50,7 +52,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     """Start background workers when enabled and stop them cleanly on shutdown."""
     stop_event = threading.Event()
     worker: threading.Thread | None = None
-    if FAULT_MEMORY_LEAK:
+    if RESPONSE_CACHE_ENABLED:
         worker = threading.Thread(
             target=_cache_growth_loop,
             args=(stop_event,),
@@ -81,8 +83,8 @@ def authorize_charge(payload: ChargeRequest) -> dict[str, Any]:
     if payload.amount_cents <= 0:
         raise HTTPException(status_code=400, detail="amount_cents must be positive")
 
-    if ARTIFICIAL_DELAY_MS > 0:
-        time.sleep(ARTIFICIAL_DELAY_MS / 1000.0)
+    if PAYMENT_GATEWAY_DELAY_MS > 0:
+        time.sleep(PAYMENT_GATEWAY_DELAY_MS / 1000.0)
         logger.warning(
             "Upstream card processor response latency elevated",
             extra={"fields": {"order_ref": payload.order_ref}},

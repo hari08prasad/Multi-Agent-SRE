@@ -1,0 +1,29 @@
+{
+  "case_id": "real_01",
+  "changes": [
+    {
+      "timestamp": "2026-12-07T16:20:11.265952+00:00",
+      "service": "frontend",
+      "change_type": "version",
+      "summary": "frontend version v1.0.0 -> v2.0.0",
+      "before": "v1.0.0",
+      "after": "v2.0.0"
+    },
+    {
+      "timestamp": "2026-12-07T16:20:11.265952+00:00",
+      "service": "frontend",
+      "change_type": "config",
+      "summary": "frontend env var PURCHASE_ERROR_RATE changed unset -> 0.7",
+      "before": null,
+      "after": "0.7"
+    },
+    {
+      "timestamp": "2026-12-07T16:20:11.265952+00:00",
+      "service": "frontend",
+      "change_type": "version",
+      "summary": "frontend SERVICE_VERSION v1.0.0 -> v2.0.0",
+      "before": "v1.0.0",
+      "after": "v2.0.0"
+    }
+  ]
+}

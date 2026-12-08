@@ -1,0 +1,156 @@
+{
+  "real_01": {
+    "scenario": "bad_deploy_5xx",
+    "split": "real_dev",
+    "run_number": 1,
+    "captured_at": "2026-12-07T16:18:08.113215+00:00",
+    "duration_seconds": 386.0,
+    "quiet_buckets": 8,
+    "active_buckets": 16,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_02": {
+    "scenario": "db_pool_exhaustion",
+    "split": "real_dev",
+    "run_number": 1,
+    "captured_at": "2026-12-07T16:25:17.223899+00:00",
+    "duration_seconds": 387.16,
+    "quiet_buckets": 8,
+    "active_buckets": 16,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_03": {
+    "scenario": "memory_leak",
+    "split": "real_dev",
+    "run_number": 1,
+    "captured_at": "2026-12-07T16:32:21.699292+00:00",
+    "duration_seconds": 446.48,
+    "quiet_buckets": 8,
+    "active_buckets": 20,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_04": {
+    "scenario": "slow_dependency",
+    "split": "real_dev",
+    "run_number": 1,
+    "captured_at": "2026-12-07T16:39:48.356578+00:00",
+    "duration_seconds": 386.17,
+    "quiet_buckets": 8,
+    "active_buckets": 16,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_05": {
+    "scenario": "crash_loop",
+    "split": "real_dev",
+    "run_number": 1,
+    "captured_at": "2026-12-07T16:47:07.729214+00:00",
+    "duration_seconds": 390.27,
+    "quiet_buckets": 8,
+    "active_buckets": 16,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_06": {
+    "scenario": "traffic_spike",
+    "split": "real_dev",
+    "run_number": 1,
+    "captured_at": "2026-12-07T16:53:38.130947+00:00",
+    "duration_seconds": 373.33,
+    "quiet_buckets": 8,
+    "active_buckets": 16,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_07": {
+    "scenario": "healthy",
+    "split": "real_held_out",
+    "run_number": 1,
+    "captured_at": "2026-12-07T17:00:43.524385+00:00",
+    "duration_seconds": 366.95,
+    "quiet_buckets": 8,
+    "active_buckets": 16,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_08": {
+    "scenario": "slow_dependency",
+    "split": "real_held_out",
+    "run_number": 2,
+    "captured_at": "2026-12-07T17:06:50.628434+00:00",
+    "duration_seconds": 388.55,
+    "quiet_buckets": 8,
+    "active_buckets": 16,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_09": {
+    "scenario": "crash_loop",
+    "split": "real_held_out",
+    "run_number": 2,
+    "captured_at": "2026-12-07T17:13:19.357739+00:00",
+    "duration_seconds": 390.16,
+    "quiet_buckets": 8,
+    "active_buckets": 16,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_10": {
+    "scenario": "bad_deploy_5xx",
+    "split": "real_held_out",
+    "run_number": 2,
+    "captured_at": "2026-12-07T17:20:25.942198+00:00",
+    "duration_seconds": 386.27,
+    "quiet_buckets": 8,
+    "active_buckets": 16,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_11": {
+    "scenario": "traffic_spike",
+    "split": "real_held_out",
+    "run_number": 2,
+    "captured_at": "2026-12-07T17:26:52.411477+00:00",
+    "duration_seconds": 374.28,
+    "quiet_buckets": 8,
+    "active_buckets": 16,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_12": {
+    "scenario": "db_pool_exhaustion",
+    "split": "real_held_out",
+    "run_number": 2,
+    "captured_at": "2026-12-07T17:33:06.806664+00:00",
+    "duration_seconds": 386.56,
+    "quiet_buckets": 8,
+    "active_buckets": 16,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_13": {
+    "scenario": "memory_leak",
+    "split": "real_held_out",
+    "run_number": 2,
+    "captured_at": "2026-12-07T17:40:17.941249+00:00",
+    "duration_seconds": 446.56,
+    "quiet_buckets": 8,
+    "active_buckets": 20,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_14": {
+    "scenario": "healthy",
+    "split": "real_held_out",
+    "run_number": 2,
+    "captured_at": "2026-12-07T17:47:44.674853+00:00",
+    "duration_seconds": 367.01,
+    "quiet_buckets": 8,
+    "active_buckets": 16,
+    "redacted_terms": [],
+    "redacted_count": 0
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "case_id": "case_b15",
+  "changes": [
+    {
+      "timestamp": "2026-12-02T06:02:30+00:00",
+      "service": "payments",
+      "change_type": "config",
+      "summary": "payments env var PAYMENT_RETRY_MAX changed 2 -> 3",
+      "before": "2",
+      "after": "3"
+    }
+  ]
+}

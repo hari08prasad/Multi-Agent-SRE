@@ -14,7 +14,7 @@ from services.common.app_factory import create_service_app, trace_headers
 
 INVENTORY_URL = os.getenv("INVENTORY_URL", "http://inventory:8001")
 CHECKOUT_URL = os.getenv("CHECKOUT_URL", "http://checkout:8003")
-FAULT_ERROR_RATE = float(os.getenv("FAULT_ERROR_RATE", "0"))
+PURCHASE_ERROR_RATE = float(os.getenv("PURCHASE_ERROR_RATE", "0"))
 
 
 class BuyRequest(BaseModel):
@@ -77,7 +77,7 @@ def get_products() -> dict[str, Any]:
 @app.post("/buy")
 def buy_item(payload: BuyRequest) -> dict[str, Any]:
     """Place an order through the checkout service."""
-    if FAULT_ERROR_RATE > 0 and random.random() < FAULT_ERROR_RATE:
+    if PURCHASE_ERROR_RATE > 0 and random.random() < PURCHASE_ERROR_RATE:
         logger.error(
             "Failed to process purchase request",
             extra={"fields": {"sku": payload.sku, "version": app.state.service_version}},

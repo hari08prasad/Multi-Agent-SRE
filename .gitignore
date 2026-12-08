@@ -15,6 +15,7 @@ htmlcov/
 *.log
 observability/data/
 agentic_sre/data/audit.jsonl
+agentic_sre/data/traces/
 evaluation/results/*.png
 !evaluation/results/.gitkeep
 faultinjector/.active_fault.json

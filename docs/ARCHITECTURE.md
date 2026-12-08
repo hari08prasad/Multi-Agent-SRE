@@ -41,3 +41,23 @@ flowchart TD
     UI -->|"Human Approve"| EXEC["Safe Executor + Verifier"]
     EXEC -->|"Docker Action & Audit Log"| SHOP
 ```
+
+## Phase 3 Investigation Graph & Data Flow
+
+In Phase 3, agents operate strictly read-only over `ObservabilityBackend` (`FakeBackend` on `agentic_sre/data/cases/<case_id>/` or real Docker captures in `agentic_sre/data/cases_real/<case_id>/` today; Prometheus/Loki/Docker in Phase 5). Agents never read `manifest.json`, `manifest_real.json`, or `ground_truth/`. Three execution modes share the same `Diagnosis` output schema (`--mode multi` default, `--mode single` raw snapshot baseline, `--mode threshold` detector-only baseline), and every step appends a `StepTrace` record written to `agentic_sre/data/traces/<case_id>.jsonl`.
+
+Live capture (`scripts/capture_case.py`) sits strictly outside `agentic_sre/` and converts `/metrics` scrapes, `docker inspect` diffs, `docker stats`, and sampled `docker logs` into the exact same case format.
+
+```mermaid
+flowchart TD
+    START(("Start")) --> DET["detect_node (Rule-Based Detector)"]
+    DET -->|"incident is None (Healthy)"| DONE(("End: no diagnosis"))
+    DET -->|"Incident opened"| MA["metrics_agent (parallel)"]
+    DET -->|"Incident opened"| LA["logs_agent (parallel)"]
+    DET -->|"Incident opened"| CA["changes_agent (parallel)"]
+    MA & LA & CA -->|"Findings merged via operator.add"| COORD["coordinator (Score + LLM complete_json)"]
+    COORD --> VAL["validate (Pydantic + finding_id + target_service)"]
+    VAL -->|"Valid"| DONE2(("End: Diagnosis"))
+    VAL -->|"Invalid (retry 1)"| COORD
+    VAL -->|"Invalid after retry"| FB["Safe Fallback (needs_human_review=true, action=None)"] --> DONE2
+```

@@ -1,0 +1,21 @@
+{
+  "case_id": "case_c03",
+  "changes": [
+    {
+      "timestamp": "2026-12-02T11:03:15+00:00",
+      "service": "checkout",
+      "change_type": "version",
+      "summary": "checkout version v1.0.0 -> v2.0.0",
+      "before": "v1.0.0",
+      "after": "v2.0.0"
+    },
+    {
+      "timestamp": "2026-12-02T11:03:16+00:00",
+      "service": "checkout",
+      "change_type": "config",
+      "summary": "checkout env var DB_POOL_SIZE changed 5 -> 1",
+      "before": "5",
+      "after": "1"
+    }
+  ]
+}

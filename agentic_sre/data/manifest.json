@@ -1,0 +1,458 @@
+{
+  "case_a1": {
+    "scenario": "bad_deploy_5xx",
+    "split": "dev",
+    "seed": 1,
+    "case_kind": "standard",
+    "onset_bucket": 12,
+    "description": "Frontend v2.0.0 returning elevated HTTP 500s on /buy."
+  },
+  "case_a2": {
+    "scenario": "healthy",
+    "split": "dev",
+    "seed": 1,
+    "case_kind": "healthy",
+    "onset_bucket": 12,
+    "description": "Healthy baseline traffic with normal latency and zero restarts."
+  },
+  "case_a3": {
+    "scenario": "memory_leak",
+    "split": "dev",
+    "seed": 1,
+    "case_kind": "standard",
+    "onset_bucket": 12,
+    "description": "Payments memory climbs to 160 MiB limit and OOM-restarts."
+  },
+  "case_a4": {
+    "scenario": "db_pool_exhaustion",
+    "split": "dev",
+    "seed": 1,
+    "case_kind": "standard",
+    "onset_bucket": 12,
+    "description": "Checkout v2.0.0 DB_POOL_SIZE=1 times out under load."
+  },
+  "case_a5": {
+    "scenario": "slow_dependency",
+    "split": "dev",
+    "seed": 1,
+    "case_kind": "standard",
+    "onset_bucket": 12,
+    "description": "Payments /charge latency elevated to ~2.5s."
+  },
+  "case_a6": {
+    "scenario": "crash_loop",
+    "split": "dev",
+    "seed": 1,
+    "case_kind": "standard",
+    "onset_bucket": 12,
+    "description": "Inventory misconfigured DATABASE_URL fails startup repeatedly."
+  },
+  "case_a7": {
+    "scenario": "traffic_spike",
+    "split": "dev",
+    "seed": 1,
+    "case_kind": "standard",
+    "onset_bucket": 12,
+    "description": "Loadgen interval 0.02s creates a multi-service traffic surge."
+  },
+  "case_b01": {
+    "scenario": "bad_deploy_5xx",
+    "split": "dev",
+    "seed": 2,
+    "case_kind": "standard",
+    "onset_bucket": 10,
+    "description": "DEV bad_deploy_5xx (seed=2, onset_bucket=10, load=0.8x)."
+  },
+  "case_b02": {
+    "scenario": "memory_leak",
+    "split": "dev",
+    "seed": 2,
+    "case_kind": "standard",
+    "onset_bucket": 10,
+    "description": "DEV memory_leak (seed=2, onset_bucket=10, load=0.8x)."
+  },
+  "case_b03": {
+    "scenario": "db_pool_exhaustion",
+    "split": "dev",
+    "seed": 2,
+    "case_kind": "standard",
+    "onset_bucket": 10,
+    "description": "DEV db_pool_exhaustion (seed=2, onset_bucket=10, load=0.8x)."
+  },
+  "case_b04": {
+    "scenario": "slow_dependency",
+    "split": "dev",
+    "seed": 2,
+    "case_kind": "standard",
+    "onset_bucket": 10,
+    "description": "DEV slow_dependency (seed=2, onset_bucket=10, load=0.8x)."
+  },
+  "case_b05": {
+    "scenario": "crash_loop",
+    "split": "dev",
+    "seed": 2,
+    "case_kind": "standard",
+    "onset_bucket": 10,
+    "description": "DEV crash_loop (seed=2, onset_bucket=10, load=0.8x)."
+  },
+  "case_b06": {
+    "scenario": "traffic_spike",
+    "split": "dev",
+    "seed": 2,
+    "case_kind": "standard",
+    "onset_bucket": 10,
+    "description": "DEV traffic_spike (seed=2, onset_bucket=10, load=0.8x)."
+  },
+  "case_b07": {
+    "scenario": "bad_deploy_5xx",
+    "split": "dev",
+    "seed": 3,
+    "case_kind": "standard",
+    "onset_bucket": 15,
+    "description": "DEV bad_deploy_5xx (seed=3, onset_bucket=15, load=1.35x)."
+  },
+  "case_b08": {
+    "scenario": "memory_leak",
+    "split": "dev",
+    "seed": 3,
+    "case_kind": "standard",
+    "onset_bucket": 15,
+    "description": "DEV memory_leak (seed=3, onset_bucket=15, load=1.35x)."
+  },
+  "case_b09": {
+    "scenario": "db_pool_exhaustion",
+    "split": "dev",
+    "seed": 3,
+    "case_kind": "standard",
+    "onset_bucket": 15,
+    "description": "DEV db_pool_exhaustion (seed=3, onset_bucket=15, load=1.35x)."
+  },
+  "case_b10": {
+    "scenario": "slow_dependency",
+    "split": "dev",
+    "seed": 3,
+    "case_kind": "standard",
+    "onset_bucket": 15,
+    "description": "DEV slow_dependency (seed=3, onset_bucket=15, load=1.35x)."
+  },
+  "case_b11": {
+    "scenario": "crash_loop",
+    "split": "dev",
+    "seed": 3,
+    "case_kind": "standard",
+    "onset_bucket": 15,
+    "description": "DEV crash_loop (seed=3, onset_bucket=15, load=1.35x)."
+  },
+  "case_b12": {
+    "scenario": "traffic_spike",
+    "split": "dev",
+    "seed": 3,
+    "case_kind": "standard",
+    "onset_bucket": 15,
+    "description": "DEV traffic_spike (seed=3, onset_bucket=15, load=1.35x)."
+  },
+  "case_b13": {
+    "scenario": "memory_leak",
+    "split": "dev",
+    "seed": 4,
+    "case_kind": "decoy",
+    "onset_bucket": 13,
+    "description": "Decoy: frontend config/version bump precedes payments memory growth (no payments change logged)."
+  },
+  "case_b14": {
+    "scenario": "db_pool_exhaustion",
+    "split": "dev",
+    "seed": 5,
+    "case_kind": "decoy",
+    "onset_bucket": 14,
+    "description": "Decoy: inventory resource limit change precedes checkout DB pool timeouts."
+  },
+  "case_b15": {
+    "scenario": "bad_deploy_5xx",
+    "split": "dev",
+    "seed": 6,
+    "case_kind": "decoy",
+    "onset_bucket": 12,
+    "description": "Decoy: payments config tweak precedes frontend 500s (no frontend change logged)."
+  },
+  "case_b16": {
+    "scenario": "healthy",
+    "split": "dev",
+    "seed": 7,
+    "case_kind": "noisy_healthy",
+    "onset_bucket": 12,
+    "description": "Noisy healthy baseline with single-bucket latency blip and minor GC jitter."
+  },
+  "case_b17": {
+    "scenario": "slow_dependency",
+    "split": "dev",
+    "seed": 8,
+    "case_kind": "overlapping",
+    "onset_bucket": 10,
+    "description": "Overlapping: payments slow_dependency starts at bucket 10, followed by traffic_spike at bucket 20."
+  },
+  "case_c01": {
+    "scenario": "bad_deploy_5xx",
+    "split": "held_out",
+    "seed": 11,
+    "case_kind": "standard",
+    "onset_bucket": 16,
+    "description": "HELD-OUT bad_deploy_5xx (seed=11)."
+  },
+  "case_c02": {
+    "scenario": "memory_leak",
+    "split": "held_out",
+    "seed": 11,
+    "case_kind": "standard",
+    "onset_bucket": 10,
+    "description": "HELD-OUT memory_leak (seed=11)."
+  },
+  "case_c03": {
+    "scenario": "db_pool_exhaustion",
+    "split": "held_out",
+    "seed": 11,
+    "case_kind": "standard",
+    "onset_bucket": 13,
+    "description": "HELD-OUT db_pool_exhaustion (seed=11)."
+  },
+  "case_c04": {
+    "scenario": "slow_dependency",
+    "split": "held_out",
+    "seed": 11,
+    "case_kind": "standard",
+    "onset_bucket": 13,
+    "description": "HELD-OUT slow_dependency (seed=11)."
+  },
+  "case_c05": {
+    "scenario": "crash_loop",
+    "split": "held_out",
+    "seed": 11,
+    "case_kind": "standard",
+    "onset_bucket": 17,
+    "description": "HELD-OUT crash_loop (seed=11)."
+  },
+  "case_c06": {
+    "scenario": "traffic_spike",
+    "split": "held_out",
+    "seed": 11,
+    "case_kind": "standard",
+    "onset_bucket": 15,
+    "description": "HELD-OUT traffic_spike (seed=11)."
+  },
+  "case_c07": {
+    "scenario": "bad_deploy_5xx",
+    "split": "held_out",
+    "seed": 12,
+    "case_kind": "standard",
+    "onset_bucket": 12,
+    "description": "HELD-OUT bad_deploy_5xx (seed=12)."
+  },
+  "case_c08": {
+    "scenario": "memory_leak",
+    "split": "held_out",
+    "seed": 12,
+    "case_kind": "standard",
+    "onset_bucket": 9,
+    "description": "HELD-OUT memory_leak (seed=12)."
+  },
+  "case_c09": {
+    "scenario": "db_pool_exhaustion",
+    "split": "held_out",
+    "seed": 12,
+    "case_kind": "standard",
+    "onset_bucket": 15,
+    "description": "HELD-OUT db_pool_exhaustion (seed=12)."
+  },
+  "case_c10": {
+    "scenario": "slow_dependency",
+    "split": "held_out",
+    "seed": 12,
+    "case_kind": "standard",
+    "onset_bucket": 16,
+    "description": "HELD-OUT slow_dependency (seed=12)."
+  },
+  "case_c11": {
+    "scenario": "crash_loop",
+    "split": "held_out",
+    "seed": 12,
+    "case_kind": "standard",
+    "onset_bucket": 13,
+    "description": "HELD-OUT crash_loop (seed=12)."
+  },
+  "case_c12": {
+    "scenario": "traffic_spike",
+    "split": "held_out",
+    "seed": 12,
+    "case_kind": "standard",
+    "onset_bucket": 11,
+    "description": "HELD-OUT traffic_spike (seed=12)."
+  },
+  "case_c13": {
+    "scenario": "bad_deploy_5xx",
+    "split": "held_out",
+    "seed": 13,
+    "case_kind": "standard",
+    "onset_bucket": 17,
+    "description": "HELD-OUT bad_deploy_5xx (seed=13)."
+  },
+  "case_c14": {
+    "scenario": "memory_leak",
+    "split": "held_out",
+    "seed": 13,
+    "case_kind": "standard",
+    "onset_bucket": 17,
+    "description": "HELD-OUT memory_leak (seed=13)."
+  },
+  "case_c15": {
+    "scenario": "db_pool_exhaustion",
+    "split": "held_out",
+    "seed": 13,
+    "case_kind": "standard",
+    "onset_bucket": 9,
+    "description": "HELD-OUT db_pool_exhaustion (seed=13)."
+  },
+  "case_c16": {
+    "scenario": "slow_dependency",
+    "split": "held_out",
+    "seed": 13,
+    "case_kind": "standard",
+    "onset_bucket": 17,
+    "description": "HELD-OUT slow_dependency (seed=13)."
+  },
+  "case_c17": {
+    "scenario": "crash_loop",
+    "split": "held_out",
+    "seed": 13,
+    "case_kind": "standard",
+    "onset_bucket": 12,
+    "description": "HELD-OUT crash_loop (seed=13)."
+  },
+  "case_c18": {
+    "scenario": "traffic_spike",
+    "split": "held_out",
+    "seed": 13,
+    "case_kind": "standard",
+    "onset_bucket": 13,
+    "description": "HELD-OUT traffic_spike (seed=13)."
+  },
+  "case_c19": {
+    "scenario": "bad_deploy_5xx",
+    "split": "held_out",
+    "seed": 14,
+    "case_kind": "standard",
+    "onset_bucket": 12,
+    "description": "HELD-OUT bad_deploy_5xx (seed=14)."
+  },
+  "case_c20": {
+    "scenario": "memory_leak",
+    "split": "held_out",
+    "seed": 14,
+    "case_kind": "standard",
+    "onset_bucket": 10,
+    "description": "HELD-OUT memory_leak (seed=14)."
+  },
+  "case_c21": {
+    "scenario": "db_pool_exhaustion",
+    "split": "held_out",
+    "seed": 14,
+    "case_kind": "standard",
+    "onset_bucket": 17,
+    "description": "HELD-OUT db_pool_exhaustion (seed=14)."
+  },
+  "case_c22": {
+    "scenario": "slow_dependency",
+    "split": "held_out",
+    "seed": 14,
+    "case_kind": "standard",
+    "onset_bucket": 12,
+    "description": "HELD-OUT slow_dependency (seed=14)."
+  },
+  "case_c23": {
+    "scenario": "crash_loop",
+    "split": "held_out",
+    "seed": 14,
+    "case_kind": "standard",
+    "onset_bucket": 16,
+    "description": "HELD-OUT crash_loop (seed=14)."
+  },
+  "case_c24": {
+    "scenario": "traffic_spike",
+    "split": "held_out",
+    "seed": 14,
+    "case_kind": "standard",
+    "onset_bucket": 17,
+    "description": "HELD-OUT traffic_spike (seed=14)."
+  },
+  "case_c25": {
+    "scenario": "bad_deploy_5xx",
+    "split": "held_out",
+    "seed": 15,
+    "case_kind": "standard",
+    "onset_bucket": 14,
+    "description": "HELD-OUT bad_deploy_5xx (seed=15)."
+  },
+  "case_c26": {
+    "scenario": "memory_leak",
+    "split": "held_out",
+    "seed": 15,
+    "case_kind": "standard",
+    "onset_bucket": 17,
+    "description": "HELD-OUT memory_leak (seed=15)."
+  },
+  "case_c27": {
+    "scenario": "db_pool_exhaustion",
+    "split": "held_out",
+    "seed": 15,
+    "case_kind": "standard",
+    "onset_bucket": 12,
+    "description": "HELD-OUT db_pool_exhaustion (seed=15)."
+  },
+  "case_c28": {
+    "scenario": "slow_dependency",
+    "split": "held_out",
+    "seed": 15,
+    "case_kind": "standard",
+    "onset_bucket": 11,
+    "description": "HELD-OUT slow_dependency (seed=15)."
+  },
+  "case_c29": {
+    "scenario": "crash_loop",
+    "split": "held_out",
+    "seed": 15,
+    "case_kind": "standard",
+    "onset_bucket": 14,
+    "description": "HELD-OUT crash_loop (seed=15)."
+  },
+  "case_c30": {
+    "scenario": "traffic_spike",
+    "split": "held_out",
+    "seed": 15,
+    "case_kind": "standard",
+    "onset_bucket": 13,
+    "description": "HELD-OUT traffic_spike (seed=15)."
+  },
+  "case_c31": {
+    "scenario": "healthy",
+    "split": "held_out",
+    "seed": 11,
+    "case_kind": "healthy",
+    "onset_bucket": 12,
+    "description": "HELD-OUT healthy baseline (seed=11)."
+  },
+  "case_c32": {
+    "scenario": "healthy",
+    "split": "held_out",
+    "seed": 12,
+    "case_kind": "healthy",
+    "onset_bucket": 12,
+    "description": "HELD-OUT healthy baseline (seed=12)."
+  },
+  "case_c33": {
+    "scenario": "healthy",
+    "split": "held_out",
+    "seed": 13,
+    "case_kind": "noisy_healthy",
+    "onset_bucket": 12,
+    "description": "HELD-OUT healthy baseline (seed=13)."
+  }
+}

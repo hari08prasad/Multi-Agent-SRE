@@ -1,0 +1,13 @@
+{
+  "case_id": "case_c13",
+  "changes": [
+    {
+      "timestamp": "2026-12-02T21:04:15+00:00",
+      "service": "frontend",
+      "change_type": "version",
+      "summary": "frontend version v1.0.0 -> v2.0.0",
+      "before": "v1.0.0",
+      "after": "v2.0.0"
+    }
+  ]
+}

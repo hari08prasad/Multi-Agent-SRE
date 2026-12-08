@@ -1,0 +1,21 @@
+{
+  "case_id": "case_c26",
+  "changes": [
+    {
+      "timestamp": "2026-12-03T10:04:15+00:00",
+      "service": "payments",
+      "change_type": "resource_limit",
+      "summary": "payments memory limit 256m -> 160m",
+      "before": "256m",
+      "after": "160m"
+    },
+    {
+      "timestamp": "2026-12-03T10:04:17+00:00",
+      "service": "payments",
+      "change_type": "config",
+      "summary": "payments env var CACHE_WORKER_ENABLED changed false -> true",
+      "before": "false",
+      "after": "true"
+    }
+  ]
+}

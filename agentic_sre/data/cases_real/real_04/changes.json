@@ -1,0 +1,13 @@
+{
+  "case_id": "real_04",
+  "changes": [
+    {
+      "timestamp": "2026-12-07T16:41:51.438954+00:00",
+      "service": "payments",
+      "change_type": "config",
+      "summary": "payments env var PAYMENT_GATEWAY_DELAY_MS changed unset -> 2500",
+      "before": null,
+      "after": "2500"
+    }
+  ]
+}

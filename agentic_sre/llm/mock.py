@@ -1,0 +1,390 @@
+"""Deterministic rule-based mock LLM for offline, reproducible investigations."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from pydantic import BaseModel
+
+from agentic_sre.models import (
+    ActionType,
+    RiskLevel,
+    RootCauseCategory,
+    Service,
+)
+
+# Deterministic playbook mapping each generic root cause to a safe action and risk level.
+ACTION_PLAYBOOK: dict[RootCauseCategory, tuple[ActionType, RiskLevel, str]] = {
+    RootCauseCategory.RESOURCE_MEMORY: (
+        ActionType.RESTART_SERVICE,
+        RiskLevel.LOW,
+        "Restart the service to reclaim retained memory and restore normal headroom.",
+    ),
+    RootCauseCategory.DB_CONNECTION_POOL: (
+        ActionType.ROLLBACK_DEPLOYMENT,
+        RiskLevel.MEDIUM,
+        "Roll back the recent deployment that reduced database pool capacity or failed to release connections.",
+    ),
+    RootCauseCategory.CONFIG_ERROR: (
+        ActionType.ROLLBACK_DEPLOYMENT,
+        RiskLevel.MEDIUM,
+        "Roll back or restore the service configuration to a known-good environment state.",
+    ),
+    RootCauseCategory.DEPENDENCY_LATENCY: (
+        ActionType.ROLLBACK_DEPLOYMENT,
+        RiskLevel.MEDIUM,
+        "Roll back the slow dependency change to restore normal response times.",
+    ),
+    RootCauseCategory.TRAFFIC_OVERLOAD: (
+        ActionType.SCALE_SERVICE,
+        RiskLevel.LOW,
+        "Scale out the ingress service replicas to absorb the incoming request surge.",
+    ),
+    RootCauseCategory.BAD_DEPLOY: (
+        ActionType.ROLLBACK_DEPLOYMENT,
+        RiskLevel.MEDIUM,
+        "Roll back the newly deployed service version to eliminate elevated 5xx errors.",
+    ),
+}
+
+_LEAF_DEPENDENCY_SERVICES = {Service.PAYMENTS.value, Service.INVENTORY.value}
+
+
+def _count_independent_sources(
+    findings: list[dict[str, Any]],
+    target_service: str,
+    include_loadgen: bool = False,
+) -> int:
+    """Count distinct agent sources supporting a service (metrics, logs, changes)."""
+    allowed_services = {target_service}
+    if include_loadgen:
+        allowed_services.add(Service.LOADGEN.value)
+    sources = {
+        str(f.get("source_agent", ""))
+        for f in findings
+        if f.get("service") in allowed_services and f.get("source_agent")
+    }
+    return len(sources)
+
+
+def _signal_onset(finding: dict[str, Any] | None) -> str | None:
+    if not finding:
+        return None
+    val = finding.get("values", {}).get("onset_at")
+    return str(val) if val else None
+
+
+def score_hypotheses(
+    incident: dict[str, Any],
+    findings: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Score (RootCauseCategory, service) pairs deterministically from observable findings."""
+    by_service: dict[str, list[dict[str, Any]]] = {}
+    for finding in findings:
+        svc = str(finding.get("service", ""))
+        by_service.setdefault(svc, []).append(finding)
+
+    # Identify earliest onset timestamp across all metric findings for overlap tie-breaking.
+    all_onsets = [
+        str(f.get("values", {}).get("onset_at"))
+        for f in findings
+        if f.get("values", {}).get("onset_at")
+    ]
+    earliest_global_onset = min(all_onsets) if all_onsets else None
+
+    downstream_unhealthy = any(
+        (
+            f.get("service") in {"inventory", "checkout", "payments"}
+            and f.get("signal") in {"restart_count", "zero_traffic"}
+        )
+        or (
+            f.get("service") == "checkout"
+            and "database connection" in str(f.get("detail", "")).lower()
+        )
+        for f in findings
+    )
+    checkout_has_errors = any(
+        f.get("service") == "checkout" and f.get("signal") in {"error_rate", "p95_latency"}
+        for f in findings
+    )
+
+    candidates: list[dict[str, Any]] = []
+    services_to_score = sorted(by_service.keys()) or [
+        str(s) for s in incident.get("suspected_services", [])
+    ]
+
+    def _add_candidate(
+        category: RootCauseCategory,
+        svc: str,
+        raw_score: float,
+        supporting_ids: list[str],
+        onset_at: str | None = None,
+        include_loadgen: bool = False,
+    ) -> None:
+        if raw_score <= 0:
+            return
+        # Small bonus if this hypothesis's primary signal started at the earliest onset.
+        if onset_at and earliest_global_onset and onset_at <= earliest_global_onset:
+            raw_score += 0.08
+        sources_count = _count_independent_sources(
+            findings, svc, include_loadgen=include_loadgen
+        )
+        candidates.append(
+            {
+                "category": category.value,
+                "service": svc,
+                "score": round(min(1.0, raw_score), 3),
+                "raw_score": round(raw_score, 3),
+                "independent_sources": sources_count,
+                "onset_at": onset_at,
+                "finding_ids": supporting_ids,
+            }
+        )
+
+    for svc in services_to_score:
+        svc_findings = by_service.get(svc, [])
+        signals = {str(f.get("signal", "")): f for f in svc_findings}
+        runtime_findings = [
+            f for f in svc_findings if f.get("source_agent") != "changes_agent"
+        ]
+        change_findings = [
+            f for f in svc_findings if f.get("source_agent") == "changes_agent"
+        ]
+        runtime_text = " ".join(
+            f"{f.get('detail', '')} {json.dumps(f.get('values', {}))}" for f in runtime_findings
+        ).lower()
+        change_text = " ".join(
+            f"{f.get('detail', '')} {json.dumps(f.get('values', {}))}" for f in change_findings
+        ).lower()
+        supporting_ids = [str(f["id"]) for f in svc_findings if f.get("id")]
+
+        # Without runtime metrics/logs on a service, changes alone must remain low-confidence context.
+        has_runtime = bool(runtime_findings)
+
+        # 1. Resource / memory growth pattern
+        mem_score = 0.0
+        if "memory_trend" in signals:
+            mem_score += 0.50
+        if "restart_count" in signals:
+            mem_score += 0.30
+        if "cache" in runtime_text:
+            mem_score += 0.10
+        if has_runtime and ("memory limit" in change_text or "resource_limit" in change_text):
+            mem_score += 0.10
+        _add_candidate(
+            RootCauseCategory.RESOURCE_MEMORY,
+            svc,
+            mem_score,
+            supporting_ids,
+            onset_at=_signal_onset(signals.get("memory_trend")),
+        )
+
+        # 2. DB connection pool contention pattern
+        db_score = 0.0
+        if "p95_latency" in signals and "error_rate" in signals:
+            db_score += 0.35
+            err_rate = float(signals["error_rate"].get("values", {}).get("error_rate", 0.0))
+            if err_rate >= 0.5:
+                db_score += 0.10
+        if any(tok in runtime_text for tok in ("database connection", "pooltimeout")):
+            db_score += 0.40
+        if has_runtime and ("version" in change_text or "db_pool_size" in change_text):
+            db_score += 0.08
+        if svc == Service.FRONTEND.value and checkout_has_errors:
+            db_score -= 0.25
+        _add_candidate(
+            RootCauseCategory.DB_CONNECTION_POOL,
+            svc,
+            db_score,
+            supporting_ids,
+            onset_at=_signal_onset(signals.get("error_rate")),
+        )
+
+        # 3. Config / startup error pattern
+        cfg_score = 0.0
+        if "restart_count" in signals and "memory_trend" not in signals:
+            restarts = int(signals["restart_count"].get("values", {}).get("restart_count", 0))
+            cfg_score += 0.40 if restarts >= 2 or "zero_traffic" in signals else 0.20
+        if any(tok in runtime_text for tok in ("invalid database_url", "cannot start", "valueerror")):
+            cfg_score += 0.40
+        if has_runtime and "database_url" in change_text and "config" in change_text:
+            cfg_score += 0.10
+        _add_candidate(
+            RootCauseCategory.CONFIG_ERROR,
+            svc,
+            cfg_score,
+            supporting_ids,
+            onset_at=_signal_onset(signals.get("restart_count")),
+        )
+
+        # 4. Dependency latency pattern (high latency without high 5xx errors)
+        lat_score = 0.0
+        if "p95_latency" in signals and "error_rate" not in signals:
+            lat_score += 0.35
+            if svc in _LEAF_DEPENDENCY_SERVICES:
+                lat_score += 0.15
+        if any(tok in runtime_text for tok in ("latency elevated", "card processor")):
+            lat_score += 0.40
+        if has_runtime and "delay_ms" in change_text:
+            lat_score += 0.10
+        _add_candidate(
+            RootCauseCategory.DEPENDENCY_LATENCY,
+            svc,
+            lat_score,
+            supporting_ids,
+            onset_at=_signal_onset(signals.get("p95_latency")),
+        )
+
+        # 5. Traffic overload pattern
+        traffic_score = 0.0
+        if "request_rate_jump" in signals:
+            traffic_score += 0.48
+            if "error_rate" not in signals and "p95_latency" not in signals:
+                traffic_score += 0.15
+            if svc == Service.FRONTEND.value:
+                traffic_score += 0.25
+        if has_runtime and "loadgen_interval_seconds" in change_text:
+            traffic_score += 0.05
+        _add_candidate(
+            RootCauseCategory.TRAFFIC_OVERLOAD,
+            svc,
+            traffic_score,
+            supporting_ids,
+            onset_at=_signal_onset(signals.get("request_rate_jump")),
+            include_loadgen=True,
+        )
+
+        # 6. Bad deployment 5xx regression pattern
+        deploy_score = 0.0
+        if "error_rate" in signals and "p95_latency" not in signals and "restart_count" not in signals:
+            deploy_score += 0.40
+        if any(tok in runtime_text for tok in ("failed to process purchase", "keyerror")) and (
+            "upstream connection failed" not in runtime_text
+        ):
+            deploy_score += 0.30
+        if has_runtime and '"version"' in change_text and "error_rate" in signals:
+            deploy_score += 0.15
+        if svc == Service.FRONTEND.value and downstream_unhealthy:
+            deploy_score -= 0.30
+        _add_candidate(
+            RootCauseCategory.BAD_DEPLOY,
+            svc,
+            deploy_score,
+            supporting_ids,
+            onset_at=_signal_onset(signals.get("error_rate")),
+        )
+
+    candidates.sort(key=lambda item: (item["raw_score"], item["independent_sources"]), reverse=True)
+    return candidates
+
+
+def compute_confidence(best: dict[str, Any], ranked: list[dict[str, Any]]) -> float:
+    """Derive confidence from evidence strength, independent sources, and runner-up margin."""
+    best_raw = min(1.0, float(best.get("raw_score", best["score"])))
+    # Runner-up is the highest competing hypothesis (different category or service).
+    second_raw = 0.0
+    for item in ranked[1:]:
+        if item["category"] != best["category"] or item["service"] != best["service"]:
+            second_raw = min(1.0, float(item.get("raw_score", item["score"])))
+            break
+
+    margin = max(0.0, best_raw - second_raw)
+    sources = int(best.get("independent_sources", 1))
+    conf = (
+        0.55 * best_raw
+        + 0.35 * min(1.0, margin / 0.55)
+        + 0.10 * min(1.0, sources / 3.0)
+    )
+    return round(max(0.05, min(0.98, conf)), 3)
+
+
+class MockLLMClient:
+    """Deterministic pattern-scoring reasoner that emits strict Diagnosis JSON."""
+
+    def complete_json(
+        self,
+        system: str,
+        prompt: str,
+        schema: type[BaseModel],
+    ) -> dict[str, Any]:
+        """Parse findings from `prompt`, score failure patterns, and return Diagnosis JSON."""
+        del system  # Unused in deterministic mode.
+        payload = json.loads(prompt)
+        incident: dict[str, Any] = payload["incident"]
+        findings: list[dict[str, Any]] = payload.get("findings", [])
+        low_conf_threshold = float(payload.get("low_confidence_threshold", 0.6))
+        diagnosed_at = payload.get("diagnosed_at") or incident["detected_at"]
+
+        ranked = payload.get("ranked_hypotheses") or score_hypotheses(incident, findings)
+
+        if not ranked:
+            suspected = incident.get("suspected_services", [Service.FRONTEND.value])
+            return {
+                "incident_id": incident["id"],
+                "affected_service": suspected[0],
+                "root_cause_category": RootCauseCategory.UNKNOWN.value,
+                "summary": "Insufficient runtime evidence to determine root cause automatically.",
+                "confidence": 0.2,
+                "evidence": [],
+                "proposed_action": None,
+                "needs_human_review": True,
+                "alternatives": [],
+                "diagnosed_at": diagnosed_at,
+            }
+
+        best = ranked[0]
+        category = RootCauseCategory(best["category"])
+        target_service = best["service"]
+        confidence = compute_confidence(best, ranked)
+        needs_review = confidence < low_conf_threshold
+
+        # Gather up to 4 real finding references, prioritizing runtime signals over change context.
+        finding_by_id = {str(f["id"]): f for f in findings if f.get("id")}
+        selected_ids = [fid for fid in best.get("finding_ids", []) if fid in finding_by_id]
+        if not selected_ids:
+            selected_ids = list(finding_by_id.keys())
+        priority = {"metrics_agent": 0, "logs_agent": 1, "changes_agent": 2, "single_agent": 0}
+        selected_ids.sort(
+            key=lambda fid: (
+                priority.get(str(finding_by_id[fid].get("source_agent", "")), 3),
+                fid,
+            )
+        )
+        evidence = [
+            {"finding_id": fid, "summary": finding_by_id[fid]["detail"]}
+            for fid in selected_ids[:4]
+        ]
+
+        alternatives = [
+            f"{item['category']} on {item['service']} (score={item['score']:.2f})"
+            for item in ranked[1:3]
+        ]
+
+        proposed_action: dict[str, Any] | None = None
+        if not needs_review and category in ACTION_PLAYBOOK:
+            action_type, risk_level, rationale = ACTION_PLAYBOOK[category]
+            proposed_action = {
+                "action": action_type.value,
+                "target_service": target_service,
+                "parameters": {"reason_category": category.value},
+                "risk_level": risk_level.value,
+                "rationale": rationale,
+            }
+
+        summary = (
+            f"Observed {category.value.replace('_', ' ')} symptoms on {target_service} "
+            f"(confidence {confidence:.2f}, {len(evidence)} supporting finding(s))."
+        )
+        return {
+            "incident_id": incident["id"],
+            "affected_service": target_service,
+            "root_cause_category": category.value,
+            "summary": summary,
+            "confidence": confidence,
+            "evidence": evidence,
+            "proposed_action": proposed_action,
+            "needs_human_review": needs_review,
+            "alternatives": alternatives,
+            "diagnosed_at": diagnosed_at,
+        }

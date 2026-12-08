@@ -105,7 +105,58 @@ The `faultinjector` CLI breaks the shop in 6 repeatable ways via Docker Compose 
    - **Observe**: `curl.exe -s http://localhost:8000/version` (`v2.0.0`), run a few `POST /buy` requests to see `500` responses, and `curl.exe -s http://localhost:8000/metrics | Select-String "http_request_errors_total"`.
    - **Reset**: `.\.venv\Scripts\python.exe -m faultinjector reset`
 
-## 8. General Troubleshooting
+## 8. Phase 3: Offline Investigation Agents (No Docker Required)
+
+Run the read-only LangGraph investigation pipeline against the recorded sample cases (`LLM_PROVIDER=mock` by default):
+
+```powershell
+# List opaque case IDs
+.\.venv\Scripts\python.exe -m agentic_sre list
+
+# Run only the rule-based detector across all 7 cases
+.\.venv\Scripts\python.exe -m agentic_sre detect --all
+
+# Investigate a single case (human-readable or JSON output)
+.\.venv\Scripts\python.exe -m agentic_sre investigate --case case_a4
+.\.venv\Scripts\python.exe -m agentic_sre investigate --case case_a4 --json
+
+# Investigate all cases with a specific mode or verbose step traces
+.\.venv\Scripts\python.exe -m agentic_sre investigate --all
+.\.venv\Scripts\python.exe -m agentic_sre investigate --case case_a4 --verbose
+.\.venv\Scripts\python.exe -m agentic_sre investigate --all --mode single
+.\.venv\Scripts\python.exe -m agentic_sre investigate --all --mode threshold
+
+# Run an ablation with only specific agents enabled
+.\.venv\Scripts\python.exe -m agentic_sre investigate --all --agents metrics,logs
+```
+
+Per-step execution traces are saved to `agentic_sre/data/traces/<case_id>.jsonl` (git-ignored).
+
+### Reading the `--all` Output Table
+- **`incident`**: `yes` if the rule-based detector tripped a threshold, `no` for healthy baseline (`case_a2`).
+- **`category`**: Generic taxonomy root cause (`bad_deploy`, `resource_memory`, `db_connection_pool`, `dependency_latency`, `config_error`, `traffic_overload`).
+- **`affected_service`**: Primary service identified as the root cause (not downstream callers).
+- **`proposed_action`**: One validated safe action (`restart_service`, `rollback_deployment`, `scale_service`, or `clear_cache`) — never executed in Phase 3.
+- **`confidence` / `needs_human_review`**: Score `0.00–1.00`; anything below `0.60` or failing schema validation forces `needs_human_review=true` and `proposed_action=none`.
+
+## 9. Capturing & Investigating Real Docker Cases (Phase 3C)
+Ensure the Docker Compose shop stack is running (`docker compose up -d --build`) and no fault is active (`.\.venv\Scripts\python.exe -m faultinjector status`):
+
+```powershell
+# Capture one real fault run (2m quiet -> inject -> 4m active [5m for memory_leak] -> reset)
+.\.venv\Scripts\python.exe scripts\capture_case.py --scenario bad_deploy_5xx --case-id real_01 --split real_dev --run-number 1
+
+# Capture a healthy baseline (no fault injected)
+.\.venv\Scripts\python.exe scripts\capture_case.py --scenario healthy --case-id real_07 --split real_held_out --run-number 1
+
+# Detect and investigate across all real recorded cases
+.\.venv\Scripts\python.exe -m agentic_sre detect --all --cases-dir agentic_sre/data/cases_real
+.\.venv\Scripts\python.exe -m agentic_sre investigate --all --cases-dir agentic_sre/data/cases_real
+```
+
+> **Note on log sampling:** `scripts/capture_case.py` keeps **all** `WARNING`, `ERROR`, and `CRITICAL` log lines and samples `INFO` lines to at most 2 per service per 15-second bucket so bursty scenarios (such as `traffic_spike`) stay compact.
+
+## 10. General Troubleshooting
 If a service fails to start in baseline mode:
 1. Run `docker compose ps` to see which container is unhealthy or exiting.
 2. Run `docker compose logs <service>` to inspect the JSON error message.

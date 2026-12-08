@@ -39,4 +39,28 @@
 
 ### Phase 2 Quality Fixes
 - **Time-based, traffic-independent `memory_leak`**: Moved `payments` memory growth to a background daemon thread (`1024 KiB` every `0.8s`) allocating non-zero resident pages (`bytearray(b"\x01") * size`) so `process_memory_bytes` and `docker stats` climb smoothly regardless of traffic. Raised `memory_leak` `mem_limit` (and `memswap_limit`) from `96m` to `160m` because the healthy `payments` baseline is ~64.5 MiB and needed headroom for a ~90s climb (~3 restarts in 5 minutes) instead of a ~20s crash loop.
-- **Removed root-cause giveaway text across all 6 faults**: Replaced explicit fault terms (`leak`, `leaked`, `exhausted`, `simulated`, `bad deploy`, `slow dependency`, `crash-loop`) in service logs, HTTP error details, and extra fields with realistic operational messages (`"Response cache entry stored"`, `"Timed out waiting for database connection from pool"`, `"Upstream card processor response latency elevated"`, plain HTTP `500` `"Internal server error"`).
+- **Removed root-cause giveaway text across all 6 faults**: Replaced explicit fault terms (`leak`, `leaked`, `exhausted`, `injected`, `fault`, `simulated`, `chaos`) in service logs, HTTP error details, and extra fields with realistic operational messages (`"Response cache entry stored"`, `"Timed out waiting for database connection from pool"`, `"Upstream card processor response latency elevated"`, plain HTTP `500` `"Internal server error"`).
+
+## Phase 3 — Read-Only Investigation Agents & LangGraph Coordinator
+
+### What was built
+- **Strict schemas & config (`agentic_sre/models.py`, `agentic_sre/config.py`)**: Pydantic v2 models (`Incident`, `Finding`, `EvidenceItem`, `ProposedAction`, `Diagnosis`) with enums for `Service`, `RootCauseCategory`, and the 4 allowlisted `ActionType` values (`restart_service`, `rollback_deployment`, `scale_service`, `clear_cache`).
+- **Tool interfaces & offline sample data (`agentic_sre/tools/`, `agentic_sre/data/`)**: Read-only `Protocol` interfaces (`MetricsReader`, `LogsReader`, `ChangesReader`, `ObservabilityBackend`), `FakeBackend`, and deterministic generator `make_fixtures.py` producing 57 opaque 10-minute cases across DEV (seeds 1–3, 3 decoys, 1 noisy-healthy, 1 overlapping) and HELD-OUT (seeds 11–15 + 3 healthy baselines) with top-level JSON logs matching `JsonLogFormatter` and zero cause words.
+- **Detector & specialist agents (`agentic_sre/agents/`)**: Explainable rule-based `detector.py` (with per-suspect anomaly scores, onset timestamps, and dependency-chain propagation ranking), `metrics_agent.py` (error rate, p95 latency, restarts, memory slope/% limit, request-rate jump), `logs_agent.py` (level/status counts, normalized errors, last-line exception extraction, trace IDs), and `changes_agent.py` (chronological context only).
+- **LLM abstraction, baselines & traces (`agentic_sre/llm/`, `agentic_sre/graph.py`, `agentic_sre/cli.py`)**: `LLMClient` protocol with deterministic `MockLLMClient` (evidence-strength + margin confidence) and optional `OllamaLLMClient`, wired into `detect -> [metrics_agent, logs_agent, changes_agent] -> coordinator -> validate` plus `--mode single` and `--mode threshold` baselines, `--verbose`, and per-step traces in `agentic_sre/data/traces/<case>.jsonl`.
+
+### Why it was designed this way
+- **Protocol-based tool layer**: Keeps agents decoupled from file fixtures so Phase 5 can plug in Prometheus, Loki, and Docker/cAdvisor without changing agent logic.
+- **Deterministic mock + strict validation**: Lets tests and CI run offline with zero API keys while guaranteeing every diagnosis cites real `Finding` IDs and only allowlisted actions.
+- **Configurable `--agents` flag**: Enables Phase 6 ablation runs comparing full vs. partial agent configurations.
+
+## Phase 3C — Live Docker Real-Data Capture & Giveaway Audit
+
+### What was built
+- **Env-var giveaway audit**: Renamed giveaway fault knobs in `faultinjector/registry.py` and `services/` (`FAULT_LEAK_DB_CONNECTIONS` -> `DB_POOL_RETAIN_CONNECTIONS`, `FAULT_MEMORY_LEAK` -> `RESPONSE_CACHE_ENABLED`, `MEMORY_LEAK_CHUNK_KB` -> `RESPONSE_CACHE_BLOCK_KB`, `MEMORY_LEAK_INTERVAL_SECONDS` -> `RESPONSE_CACHE_INTERVAL_SECONDS`, `ARTIFICIAL_DELAY_MS` -> `PAYMENT_GATEWAY_DELAY_MS`, `FAULT_ERROR_RATE` -> `PURCHASE_ERROR_RATE`).
+- **Read-only live capture script (`scripts/capture_case.py`)**: Records ~2 min healthy baseline, injects via `faultinjector`, records ~4 min (5 min for `memory_leak`) using `/metrics`, `docker inspect`, `docker logs` (all `WARNING`/`ERROR` kept; `INFO` sampled <= 2 per service per 15s bucket), and `docker stats`, then resets via `faultinjector`. Redacts any accidental cause words and logs redaction counts.
+- **Real dataset (`agentic_sre/data/cases_real/`, `manifest_real.json`)**: Captured 14 live cases (`real_01`–`real_14`: 2 runs of all 6 faults + 2 healthy baselines). All 14/14 (`6/6` `real_dev` + `8/8` `real_held_out`) were detected and diagnosed accurately with 0 banned cause-word hits.
+
+### Why it was designed this way
+- **Outside `agentic_sre/`**: Keeps `agentic_sre` completely free of `docker`, `subprocess`, and `scripts` imports (verified by unit tests).
+- **Exact synthetic format parity**: Uses the same `metrics.json`, `logs.jsonl`, and `changes.json` schemas so `FakeBackend` and the LangGraph agents run identically on synthetic and real Docker captures.

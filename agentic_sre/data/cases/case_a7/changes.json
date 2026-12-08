@@ -1,0 +1,13 @@
+{
+  "case_id": "case_a7",
+  "changes": [
+    {
+      "timestamp": "2026-12-01T15:03:00+00:00",
+      "service": "loadgen",
+      "change_type": "config",
+      "summary": "loadgen env var LOADGEN_INTERVAL_SECONDS changed 1.0 -> 0.02",
+      "before": "1.0",
+      "after": "0.02"
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "case_id": "case_b11",
+  "changes": [
+    {
+      "timestamp": "2026-12-02T02:03:45+00:00",
+      "service": "inventory",
+      "change_type": "config",
+      "summary": "inventory env var DATABASE_URL changed postgresql://shopuser:shoppass@postgres:5432/shop -> tcp://postgres:5432/shop",
+      "before": "postgresql://shopuser:shoppass@postgres:5432/shop",
+      "after": "tcp://postgres:5432/shop"
+    }
+  ]
+}

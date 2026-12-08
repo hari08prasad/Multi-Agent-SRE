@@ -21,10 +21,10 @@ PAYMENTS_URL = os.getenv("PAYMENTS_URL", "http://payments:8002")
 DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://shopuser:shoppass@postgres:5432/shop")
 USE_FAKE_DB = os.getenv("USE_FAKE_DB", "false").lower() == "true"
 
-# Pool and fault-injection knobs (switched via env vars / compose override).
+# Pool configuration knobs (switched via env vars / compose override).
 DB_POOL_SIZE = max(1, int(os.getenv("DB_POOL_SIZE", "5")))
 DB_POOL_TIMEOUT_SECONDS = float(os.getenv("DB_POOL_TIMEOUT_SECONDS", "2.5"))
-FAULT_LEAK_DB_CONNECTIONS = os.getenv("FAULT_LEAK_DB_CONNECTIONS", "false").lower() == "true"
+DB_POOL_RETAIN_CONNECTIONS = os.getenv("DB_POOL_RETAIN_CONNECTIONS", "false").lower() == "true"
 
 # In-memory orders fallback used only when USE_FAKE_DB=true for unit tests.
 _FAKE_ORDERS: list[dict[str, Any]] = []
@@ -83,8 +83,8 @@ def get_db_connection(leak_on_exit: bool = True) -> Iterator[psycopg.Connection[
     try:
         yield conn
     finally:
-        if FAULT_LEAK_DB_CONNECTIONS and leak_on_exit:
-            # Intentionally retain the connection so the tiny pool runs out under load.
+        if DB_POOL_RETAIN_CONNECTIONS and leak_on_exit:
+            # Retain the connection to simulate pool exhaustion under load.
             _LEAKED_CONNS.append(conn)
         elif conn.closed:
             with _POOL_LOCK:

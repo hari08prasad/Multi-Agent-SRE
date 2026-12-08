@@ -1,0 +1,21 @@
+{
+  "case_id": "case_b17",
+  "changes": [
+    {
+      "timestamp": "2026-12-02T08:02:30+00:00",
+      "service": "payments",
+      "change_type": "config",
+      "summary": "payments env var PAYMENT_GATEWAY_DELAY_MS changed 0 -> 2500",
+      "before": "0",
+      "after": "2500"
+    },
+    {
+      "timestamp": "2026-12-02T08:05:00+00:00",
+      "service": "loadgen",
+      "change_type": "config",
+      "summary": "loadgen env var LOADGEN_INTERVAL_SECONDS changed 1.0 -> 0.02",
+      "before": "1.0",
+      "after": "0.02"
+    }
+  ]
+}

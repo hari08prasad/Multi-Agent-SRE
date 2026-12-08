@@ -1,0 +1,37 @@
+{
+  "case_id": "real_13",
+  "changes": [
+    {
+      "timestamp": "2026-12-07T17:42:21.037156+00:00",
+      "service": "payments",
+      "change_type": "resource_limit",
+      "summary": "payments memory limit 256m -> 160m",
+      "before": "256m",
+      "after": "160m"
+    },
+    {
+      "timestamp": "2026-12-07T17:42:21.037156+00:00",
+      "service": "payments",
+      "change_type": "config",
+      "summary": "payments env var RESPONSE_CACHE_BLOCK_KB changed unset -> 1024",
+      "before": null,
+      "after": "1024"
+    },
+    {
+      "timestamp": "2026-12-07T17:42:21.037156+00:00",
+      "service": "payments",
+      "change_type": "config",
+      "summary": "payments env var RESPONSE_CACHE_ENABLED changed unset -> true",
+      "before": null,
+      "after": "true"
+    },
+    {
+      "timestamp": "2026-12-07T17:42:21.037156+00:00",
+      "service": "payments",
+      "change_type": "config",
+      "summary": "payments env var RESPONSE_CACHE_INTERVAL_SECONDS changed unset -> 0.8",
+      "before": null,
+      "after": "0.8"
+    }
+  ]
+}
