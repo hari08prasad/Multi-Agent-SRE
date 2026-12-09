@@ -1,0 +1,236 @@
+{
+  "real_01": {
+    "scenario": "bad_deploy_5xx",
+    "split": "real_dev",
+    "run_number": 1,
+    "captured_at": "2026-12-08T10:24:22.134211+00:00",
+    "duration_seconds": 386.62,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_02": {
+    "scenario": "db_pool_exhaustion",
+    "split": "real_dev",
+    "run_number": 1,
+    "captured_at": "2026-12-08T10:30:48.932472+00:00",
+    "duration_seconds": 388.25,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_03": {
+    "scenario": "memory_leak",
+    "split": "real_dev",
+    "run_number": 1,
+    "captured_at": "2026-12-08T10:37:17.267563+00:00",
+    "duration_seconds": 447.34,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_04": {
+    "scenario": "slow_dependency",
+    "split": "real_dev",
+    "run_number": 1,
+    "captured_at": "2026-12-08T12:23:59.816607+00:00",
+    "duration_seconds": 386.22,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_05": {
+    "scenario": "crash_loop",
+    "split": "real_dev",
+    "run_number": 1,
+    "captured_at": "2026-12-08T12:30:26.181093+00:00",
+    "duration_seconds": 389.11,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_06": {
+    "scenario": "traffic_spike",
+    "split": "real_dev",
+    "run_number": 1,
+    "captured_at": "2026-12-08T12:40:26.738889+00:00",
+    "duration_seconds": 373.73,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_07": {
+    "scenario": "healthy",
+    "split": "real_held_out",
+    "run_number": 1,
+    "captured_at": "2026-12-08T12:46:40.604765+00:00",
+    "duration_seconds": 367.39,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_08": {
+    "scenario": "slow_dependency",
+    "split": "real_held_out",
+    "run_number": 2,
+    "captured_at": "2026-12-08T12:53:47.056170+00:00",
+    "duration_seconds": 389.25,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_09": {
+    "scenario": "crash_loop",
+    "split": "real_held_out",
+    "run_number": 2,
+    "captured_at": "2026-12-08T13:00:16.499328+00:00",
+    "duration_seconds": 391.23,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_10": {
+    "scenario": "bad_deploy_5xx",
+    "split": "real_held_out",
+    "run_number": 2,
+    "captured_at": "2026-12-08T13:06:47.775472+00:00",
+    "duration_seconds": 386.98,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_11": {
+    "scenario": "traffic_spike",
+    "split": "real_held_out",
+    "run_number": 2,
+    "captured_at": "2026-12-08T13:13:58.389944+00:00",
+    "duration_seconds": 374.58,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_12": {
+    "scenario": "db_pool_exhaustion",
+    "split": "real_held_out",
+    "run_number": 2,
+    "captured_at": "2026-12-08T13:20:13.074479+00:00",
+    "duration_seconds": 386.83,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_13": {
+    "scenario": "memory_leak",
+    "split": "real_held_out",
+    "run_number": 2,
+    "captured_at": "2026-12-08T13:26:40.067739+00:00",
+    "duration_seconds": 446.49,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_14": {
+    "scenario": "healthy",
+    "split": "real_held_out",
+    "run_number": 2,
+    "captured_at": "2026-12-08T13:34:06.660309+00:00",
+    "duration_seconds": 367.23,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_15": {
+    "scenario": "benign_restart",
+    "split": "real_held_out",
+    "run_number": 1,
+    "captured_at": "2026-12-08T13:40:52.414081+00:00",
+    "duration_seconds": 372.08,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_16": {
+    "scenario": "benign_restart",
+    "split": "real_held_out",
+    "run_number": 2,
+    "captured_at": "2026-12-08T13:47:04.824542+00:00",
+    "duration_seconds": 372.09,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_17": {
+    "scenario": "benign_version_bump",
+    "split": "real_held_out",
+    "run_number": 1,
+    "captured_at": "2026-12-08T13:53:17.046676+00:00",
+    "duration_seconds": 383.72,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_18": {
+    "scenario": "benign_version_bump",
+    "split": "real_held_out",
+    "run_number": 2,
+    "captured_at": "2026-12-08T13:59:40.926811+00:00",
+    "duration_seconds": 383.59,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_19": {
+    "scenario": "decoy_frontend_bump_memory_leak",
+    "split": "real_held_out",
+    "run_number": 1,
+    "captured_at": "2026-12-08T14:06:51.724878+00:00",
+    "duration_seconds": 488.8,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_20": {
+    "scenario": "decoy_frontend_bump_memory_leak",
+    "split": "real_held_out",
+    "run_number": 2,
+    "captured_at": "2026-12-08T14:15:00.608950+00:00",
+    "duration_seconds": 443.75,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_21": {
+    "scenario": "decoy_inventory_cfg_slow_dependency",
+    "split": "real_held_out",
+    "run_number": 1,
+    "captured_at": "2026-12-08T14:22:24.567118+00:00",
+    "duration_seconds": 373.16,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_22": {
+    "scenario": "decoy_inventory_cfg_slow_dependency",
+    "split": "real_held_out",
+    "run_number": 2,
+    "captured_at": "2026-12-08T14:28:37.908116+00:00",
+    "duration_seconds": 418.28,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_23": {
+    "scenario": "variant_slow_dependency_800ms",
+    "split": "real_held_out",
+    "run_number": 1,
+    "captured_at": "2026-12-08T14:36:17.491541+00:00",
+    "duration_seconds": 384.78,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_24": {
+    "scenario": "variant_memory_leak_slow",
+    "split": "real_held_out",
+    "run_number": 1,
+    "captured_at": "2026-12-08T14:42:42.820752+00:00",
+    "duration_seconds": 444.11,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_25": {
+    "scenario": "variant_db_pool_size2",
+    "split": "real_held_out",
+    "run_number": 1,
+    "captured_at": "2026-12-08T14:50:06.632297+00:00",
+    "duration_seconds": 385.63,
+    "redacted_terms": [],
+    "redacted_count": 0
+  },
+  "real_26": {
+    "scenario": "variant_traffic_spike_half",
+    "split": "real_held_out",
+    "run_number": 1,
+    "captured_at": "2026-12-08T14:56:32.443073+00:00",
+    "duration_seconds": 374.05,
+    "redacted_terms": [],
+    "redacted_count": 0
+  }
+}

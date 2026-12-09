@@ -64,3 +64,13 @@
 ### Why it was designed this way
 - **Outside `agentic_sre/`**: Keeps `agentic_sre` completely free of `docker`, `subprocess`, and `scripts` imports (verified by unit tests).
 - **Exact synthetic format parity**: Uses the same `metrics.json`, `logs.jsonl`, and `changes.json` schemas so `FakeBackend` and the LangGraph agents run identically on synthetic and real Docker captures.
+
+## Phase 3D — Hardening: Latency Histogram, Harder Real Cases & Confidence Calibration
+
+### What was built
+- **Finer latency histogram (`services/common/metrics.py`)**: Replaced coarse `(..., 1.0, 2.5, 5.0)` buckets with 16 finer buckets (`0.005` through `10.0`), bringing real `2.5s` fault p95 readings from `~4.85s` down to `~2.97s`.
+- **Expanded real dataset (`scripts/capture_case.py`, `agentic_sre/data/manifest_real.json`)**: Pre-committed `manifest_real.json` with 26 real cases (14 re-captured standard/healthy + 4 benign + 4 decoy + 4 lower-intensity variants), all captured sequentially with zero cause-word redactions.
+- **Calibrated non-saturated confidence (`agentic_sre/llm/mock.py`)**: Tuned on synthetic DEV only using signal strength, top-two hypothesis margin, runtime source agreement (`metrics`/`logs`), and change fit/distraction penalty (`0.631–0.899` across standard/decoy/overlapping cases).
+
+### Why it was designed this way
+- **Pre-committed ground truth**: Locking `manifest_real.json` before capture prevents post-hoc label adjustments, and leaving `p95_latency_threshold_seconds=1.0` untouched exposes real sensitivity limits honestly (`variant_slow_dependency_800ms` missed at `0.972s` p95).

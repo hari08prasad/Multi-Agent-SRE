@@ -51,21 +51,63 @@ ACTION_PLAYBOOK: dict[RootCauseCategory, tuple[ActionType, RiskLevel, str]] = {
 _LEAF_DEPENDENCY_SERVICES = {Service.PAYMENTS.value, Service.INVENTORY.value}
 
 
-def _count_independent_sources(
+def _count_runtime_sources(
     findings: list[dict[str, Any]],
     target_service: str,
     include_loadgen: bool = False,
 ) -> int:
-    """Count distinct agent sources supporting a service (metrics, logs, changes)."""
+    """Count distinct runtime agent families (metrics, logs) supporting a service."""
     allowed_services = {target_service}
     if include_loadgen:
         allowed_services.add(Service.LOADGEN.value)
     sources = {
         str(f.get("source_agent", ""))
         for f in findings
-        if f.get("service") in allowed_services and f.get("source_agent")
+        if f.get("service") in allowed_services
+        and f.get("source_agent") in {"metrics_agent", "logs_agent", "single_agent"}
     }
     return len(sources)
+
+
+def _compute_change_fit(
+    category: str,
+    target_service: str,
+    findings: list[dict[str, Any]],
+) -> float:
+    """Return confidence adjustment from whether recent changes match or distract."""
+    change_findings = [
+        f for f in findings if f.get("source_agent") == "changes_agent"
+    ]
+    if not change_findings:
+        return 0.0
+
+    expected_types: dict[str, set[str]] = {
+        RootCauseCategory.BAD_DEPLOY.value: {"version", "config"},
+        RootCauseCategory.RESOURCE_MEMORY.value: {"resource_limit", "config"},
+        RootCauseCategory.DB_CONNECTION_POOL.value: {"version", "config"},
+        RootCauseCategory.CONFIG_ERROR.value: {"config"},
+        RootCauseCategory.DEPENDENCY_LATENCY.value: {"config"},
+        RootCauseCategory.TRAFFIC_OVERLOAD.value: {"config"},
+    }
+    fitting_services = {target_service}
+    if category == RootCauseCategory.TRAFFIC_OVERLOAD.value:
+        fitting_services.add(Service.LOADGEN.value)
+
+    has_fitting_change = False
+    unrelated_count = 0
+    wanted = expected_types.get(category, set())
+    for f in change_findings:
+        svc = str(f.get("service", ""))
+        ctype = str(f.get("values", {}).get("change_type", ""))
+        if svc in fitting_services and ctype in wanted:
+            has_fitting_change = True
+        elif svc not in fitting_services:
+            unrelated_count += 1
+
+    fit = 0.10 if has_fitting_change else 0.0
+    if unrelated_count > 0:
+        fit -= min(0.12, 0.08 * unrelated_count)
+    return round(fit, 3)
 
 
 def _signal_onset(finding: dict[str, Any] | None) -> str | None:
@@ -127,16 +169,18 @@ def score_hypotheses(
         # Small bonus if this hypothesis's primary signal started at the earliest onset.
         if onset_at and earliest_global_onset and onset_at <= earliest_global_onset:
             raw_score += 0.08
-        sources_count = _count_independent_sources(
+        runtime_sources = _count_runtime_sources(
             findings, svc, include_loadgen=include_loadgen
         )
+        change_fit = _compute_change_fit(category.value, svc, findings)
         candidates.append(
             {
                 "category": category.value,
                 "service": svc,
                 "score": round(min(1.0, raw_score), 3),
                 "raw_score": round(raw_score, 3),
-                "independent_sources": sources_count,
+                "independent_sources": runtime_sources,
+                "change_fit": change_fit,
                 "onset_at": onset_at,
                 "finding_ids": supporting_ids,
             }
@@ -280,23 +324,29 @@ def score_hypotheses(
 
 
 def compute_confidence(best: dict[str, Any], ranked: list[dict[str, Any]]) -> float:
-    """Derive confidence from evidence strength, independent sources, and runner-up margin."""
-    best_raw = min(1.0, float(best.get("raw_score", best["score"])))
-    # Runner-up is the highest competing hypothesis (different category or service).
+    """Derive non-saturated confidence from signal strength, margin, agreement, and change fit."""
+    best_raw = float(best.get("raw_score", best["score"]))
     second_raw = 0.0
     for item in ranked[1:]:
         if item["category"] != best["category"] or item["service"] != best["service"]:
-            second_raw = min(1.0, float(item.get("raw_score", item["score"])))
+            second_raw = float(item.get("raw_score", item["score"]))
             break
 
     margin = max(0.0, best_raw - second_raw)
-    sources = int(best.get("independent_sources", 1))
+    runtime_sources = int(best.get("independent_sources", 1))
+    change_fit = float(best.get("change_fit", 0.0))
+
+    strength_term = min(1.0, best_raw / 1.15)
+    margin_term = min(1.0, margin / 0.70)
+    agreement_term = min(1.0, runtime_sources / 2.0)
+
     conf = (
-        0.55 * best_raw
-        + 0.35 * min(1.0, margin / 0.55)
-        + 0.10 * min(1.0, sources / 3.0)
+        0.40 * strength_term
+        + 0.24 * margin_term
+        + 0.20 * agreement_term
+        + change_fit
     )
-    return round(max(0.05, min(0.98, conf)), 3)
+    return round(max(0.05, min(0.95, conf)), 3)
 
 
 class MockLLMClient:

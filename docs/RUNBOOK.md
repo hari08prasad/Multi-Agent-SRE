@@ -149,6 +149,16 @@ Ensure the Docker Compose shop stack is running (`docker compose up -d --build`)
 # Capture a healthy baseline (no fault injected)
 .\.venv\Scripts\python.exe scripts\capture_case.py --scenario healthy --case-id real_07 --split real_held_out --run-number 1
 
+# Capture benign, decoy, and lower-intensity variant scenarios (Phase 3D)
+.\.venv\Scripts\python.exe scripts\capture_case.py --scenario benign_restart --case-id real_15 --split real_held_out --run-number 1
+.\.venv\Scripts\python.exe scripts\capture_case.py --scenario benign_version_bump --case-id real_17 --split real_held_out --run-number 1
+.\.venv\Scripts\python.exe scripts\capture_case.py --scenario decoy_frontend_bump_memory_leak --case-id real_19 --split real_held_out --run-number 1 --decoy-delay 90
+.\.venv\Scripts\python.exe scripts\capture_case.py --scenario decoy_inventory_cfg_slow_dependency --case-id real_21 --split real_held_out --run-number 1 --decoy-delay 45
+.\.venv\Scripts\python.exe scripts\capture_case.py --scenario variant_slow_dependency_800ms --case-id real_23 --split real_held_out --run-number 1
+.\.venv\Scripts\python.exe scripts\capture_case.py --scenario variant_memory_leak_slow --case-id real_24 --split real_held_out --run-number 1
+.\.venv\Scripts\python.exe scripts\capture_case.py --scenario variant_db_pool_size2 --case-id real_25 --split real_held_out --run-number 1
+.\.venv\Scripts\python.exe scripts\capture_case.py --scenario variant_traffic_spike_half --case-id real_26 --split real_held_out --run-number 1
+
 # Detect and investigate across all real recorded cases
 .\.venv\Scripts\python.exe -m agentic_sre detect --all --cases-dir agentic_sre/data/cases_real
 .\.venv\Scripts\python.exe -m agentic_sre investigate --all --cases-dir agentic_sre/data/cases_real

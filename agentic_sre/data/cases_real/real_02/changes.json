@@ -2,7 +2,7 @@
   "case_id": "real_02",
   "changes": [
     {
-      "timestamp": "2026-12-07T16:27:20.426838+00:00",
+      "timestamp": "2026-12-08T10:32:52.120733+00:00",
       "service": "checkout",
       "change_type": "version",
       "summary": "checkout version v1.0.0 -> v2.0.0",
@@ -10,7 +10,7 @@
       "after": "v2.0.0"
     },
     {
-      "timestamp": "2026-12-07T16:27:20.426838+00:00",
+      "timestamp": "2026-12-08T10:32:52.120733+00:00",
       "service": "checkout",
       "change_type": "config",
       "summary": "checkout env var DB_POOL_RETAIN_CONNECTIONS changed unset -> true",
@@ -18,7 +18,7 @@
       "after": "true"
     },
     {
-      "timestamp": "2026-12-07T16:27:20.426838+00:00",
+      "timestamp": "2026-12-08T10:32:52.120733+00:00",
       "service": "checkout",
       "change_type": "config",
       "summary": "checkout env var DB_POOL_SIZE changed unset -> 1",
@@ -26,7 +26,7 @@
       "after": "1"
     },
     {
-      "timestamp": "2026-12-07T16:27:20.426838+00:00",
+      "timestamp": "2026-12-08T10:32:52.120733+00:00",
       "service": "checkout",
       "change_type": "config",
       "summary": "checkout env var DB_POOL_TIMEOUT_SECONDS changed unset -> 2.5",
@@ -34,7 +34,7 @@
       "after": "2.5"
     },
     {
-      "timestamp": "2026-12-07T16:27:20.426838+00:00",
+      "timestamp": "2026-12-08T10:32:52.120733+00:00",
       "service": "checkout",
       "change_type": "version",
       "summary": "checkout SERVICE_VERSION v1.0.0 -> v2.0.0",

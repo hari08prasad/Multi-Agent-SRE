@@ -20,5 +20,6 @@ evaluation/results/*.png
 !evaluation/results/.gitkeep
 faultinjector/.active_fault.json
 faultinjector/.compose.override.yml
+scripts/.capture.override.yml
 ground_truth/*.json
 !ground_truth/.gitkeep

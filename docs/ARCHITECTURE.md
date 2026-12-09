@@ -48,6 +48,13 @@ In Phase 3, agents operate strictly read-only over `ObservabilityBackend` (`Fake
 
 Live capture (`scripts/capture_case.py`) sits strictly outside `agentic_sre/` and converts `/metrics` scrapes, `docker inspect` diffs, `docker stats`, and sampled `docker logs` into the exact same case format.
 
+## Known Limitations
+- **Rule-based mock LLM**: In default `mock` mode, `MockLLMClient` is a deterministic pattern scorer rather than a generative language model.
+- **Rules tied to shop names/signals**: Several scoring rules in `agentic_sre/llm/mock.py` rely on service topology (`payments`, `inventory` as leaf dependencies), log phrases (`"database connection"`, `"latency elevated"`, `"failed to process purchase"`, `"invalid database_url"`, `"cache"`), and corroborating change tokens (`db_pool_size`, `delay_ms`, `database_url`, `loadgen_interval_seconds`).
+- **Deterministic injector repeats**: Repeat runs (`run 1`, `run 2`) inject the same deterministic `faultinjector` overrides, so standard real runs exhibit low variance across repeats.
+- **Single-fault real captures**: Overlapping multi-fault scenarios exist in the synthetic suite (`case_b17`), while real Docker captures (`cases_real/`) cover single faults, decoys, benign operations, and intensity variants (not simultaneous overlapping Docker faults).
+- **Fixed detector threshold trade-off**: A `1.0s` p95 threshold avoids false alarms on healthy/benign traffic but misses milder latency regressions below `1.0s` (`variant_slow_dependency_800ms` peaked at `0.972s` p95).
+
 ```mermaid
 flowchart TD
     START(("Start")) --> DET["detect_node (Rule-Based Detector)"]

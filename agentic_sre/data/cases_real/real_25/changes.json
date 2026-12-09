@@ -1,0 +1,37 @@
+{
+  "case_id": "real_25",
+  "changes": [
+    {
+      "timestamp": "2026-12-08T14:52:09.759033+00:00",
+      "service": "checkout",
+      "change_type": "config",
+      "summary": "checkout env var DB_POOL_RETAIN_CONNECTIONS changed unset -> true",
+      "before": null,
+      "after": "true"
+    },
+    {
+      "timestamp": "2026-12-08T14:52:09.759033+00:00",
+      "service": "checkout",
+      "change_type": "config",
+      "summary": "checkout env var DB_POOL_SIZE changed unset -> 2",
+      "before": null,
+      "after": "2"
+    },
+    {
+      "timestamp": "2026-12-08T14:52:09.759033+00:00",
+      "service": "checkout",
+      "change_type": "config",
+      "summary": "checkout env var DB_POOL_TIMEOUT_SECONDS changed unset -> 2.5",
+      "before": null,
+      "after": "2.5"
+    },
+    {
+      "timestamp": "2026-12-08T14:52:09.759033+00:00",
+      "service": "checkout",
+      "change_type": "version",
+      "summary": "checkout SERVICE_VERSION v1.0.0 -> v2.0.0",
+      "before": "v1.0.0",
+      "after": "v2.0.0"
+    }
+  ]
+}

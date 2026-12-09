@@ -91,6 +91,9 @@ def test_all_services_expose_health_version_and_metrics(monkeypatch: Any) -> Non
         body = metrics_resp.text
         assert "http_requests_total" in body
         assert "http_request_duration_seconds_bucket" in body
+        assert 'le="1.5"' in body
+        assert 'le="3.0"' in body
+        assert 'le="7.5"' in body
         assert "process_memory_bytes" in body
         assert f'service_info{{service="{name}",version="v1.0.0-test"}} 1.0' in body
 

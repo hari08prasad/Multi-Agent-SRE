@@ -2,7 +2,7 @@
   "case_id": "real_06",
   "changes": [
     {
-      "timestamp": "2026-12-07T16:55:41.213951+00:00",
+      "timestamp": "2026-12-08T12:42:29.955473+00:00",
       "service": "loadgen",
       "change_type": "config",
       "summary": "loadgen env var LOADGEN_INTERVAL_SECONDS changed 1.0 -> 0.02",
