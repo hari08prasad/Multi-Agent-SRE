@@ -74,3 +74,10 @@
 
 ### Why it was designed this way
 - **Pre-committed ground truth**: Locking `manifest_real.json` before capture prevents post-hoc label adjustments, and leaving `p95_latency_threshold_seconds=1.0` untouched exposes real sensitivity limits honestly (`variant_slow_dependency_800ms` missed at `0.972s` p95).
+
+## Phase 3E (Stage 1) — Real Local Ollama Client & Evidence-Only Multi-Mode Prompt
+
+### What was built
+- **Ollama structured-output client (`agentic_sre/llm/ollama.py`, `base.py`, `cli.py`, `.env.example`)**: Wired `POST /api/chat` with `stream: false`, JSON-schema `format` (`LLMDiagnosisOutput`), `temperature: 0`, `seed`, `num_ctx: 4096`, configurable timeout/keep-alive, `--llm` and `--model` CLI flags, per-call token/latency/failure telemetry, 1 retry on failure, and raw response logging to `evaluation/results/raw/<run_id>.jsonl` (git-ignored).
+- **Evidence-only prompt & layered validation (`agentic_sre/llm/prompts/`, `coordinator.py`, `graph.py`, `models.py`)**: Removed pre-computed hypothesis scores and playbook hints from the coordinator prompt; added compact `LLMDiagnosisOutput` schema, pre-validation audit counters (`disallowed_action`, `disallowed_service`, `unknown_evidence_ids`), and separate `rule_evidence_score` cross-check on `Diagnosis`.
+- **Freeze protocol & tests (`PROMPT_LOG.md`, `docs/RUNBOOK.md`, `tests/test_phase3e_llm.py`)**: Documented the held-out git-clean freeze protocol and added mocked-HTTP tests for failures, allowlist enforcement, prompt injection, and cause-word checks.

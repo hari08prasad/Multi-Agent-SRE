@@ -6,12 +6,15 @@ import argparse
 import json
 import sys
 import time
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Sequence
 
 from agentic_sre.agents.detector import detect_incident
 from agentic_sre.config import DEFAULT_SETTINGS
 from agentic_sre.graph import run_investigation
+from agentic_sre.llm.base import get_llm_client
 from agentic_sre.models import InvestigationMode
 from agentic_sre.tools.fake_backend import FakeBackend
 
@@ -143,6 +146,14 @@ def _run_investigate(args: argparse.Namespace) -> int:
         print(f"No cases found in {cases_dir}", file=sys.stderr)
         return 1
 
+    try:
+        llm_client = get_llm_client(provider=args.llm, model=args.model)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    batch_run_id = f"{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}_{uuid.uuid4().hex[:6]}"
+
     if args.case and not args.all:
         case_path = cases_dir / args.case
         if not case_path.is_dir():
@@ -155,11 +166,14 @@ def _run_investigate(args: argparse.Namespace) -> int:
             case_id=args.case,
             enabled_agents=enabled_agents,
             mode=args.mode,
+            llm_client=llm_client,
+            run_id=batch_run_id,
         )
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         incident = result["incident"]
         diagnosis = result["diagnosis"]
         traces = result.get("traces", [])
+        attempts = result.get("llm_attempts", [])
 
         if args.json:
             payload = {
@@ -169,6 +183,7 @@ def _run_investigate(args: argparse.Namespace) -> int:
                 "incident": incident.model_dump(mode="json") if incident else None,
                 "findings_count": len(result["findings"]),
                 "diagnosis": diagnosis.model_dump(mode="json") if diagnosis else None,
+                "llm_attempts": attempts,
                 "traces": [t.model_dump(mode="json") for t in traces] if args.verbose else [],
                 "processing_ms": round(elapsed_ms, 2),
             }
@@ -183,13 +198,18 @@ def _run_investigate(args: argparse.Namespace) -> int:
                 if diagnosis.proposed_action
                 else "none"
             )
+            rule_score_str = (
+                f"{diagnosis.rule_evidence_score:.2f}"
+                if diagnosis.rule_evidence_score is not None
+                else "n/a"
+            )
             print(f"Case:               {args.case}")
             print(f"Mode:               {args.mode}")
             print(f"Incident ID:        {incident.id}")
             print(f"Category:           {diagnosis.root_cause_category.value}")
             print(f"Affected service:   {diagnosis.affected_service.value}")
             print(f"Proposed action:    {action_str}")
-            print(f"Confidence:         {diagnosis.confidence:.2f}")
+            print(f"Confidence:         {diagnosis.confidence:.2f} (rule cross-check: {rule_score_str})")
             print(f"Needs human review: {diagnosis.needs_human_review}")
             print(f"Summary:            {diagnosis.summary}")
             print(f"Evidence ({len(diagnosis.evidence)}):")
@@ -217,6 +237,8 @@ def _run_investigate(args: argparse.Namespace) -> int:
             case_id=cid,
             enabled_agents=enabled_agents,
             mode=args.mode,
+            llm_client=llm_client,
+            run_id=batch_run_id,
         )
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         incident = result["incident"]
@@ -303,6 +325,17 @@ def build_parser() -> argparse.ArgumentParser:
         "--agents",
         default=None,
         help="Comma-separated enabled agents (metrics,logs,changes)",
+    )
+    inv_parser.add_argument(
+        "--llm",
+        choices=["mock", "ollama"],
+        default=None,
+        help="LLM provider override: mock or ollama (defaults to LLM_PROVIDER env var)",
+    )
+    inv_parser.add_argument(
+        "--model",
+        default=None,
+        help="Local Ollama model name override (defaults to OLLAMA_MODEL env var)",
     )
     inv_parser.add_argument(
         "--cases-dir",

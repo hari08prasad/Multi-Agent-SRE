@@ -9,6 +9,8 @@ PACKAGE_DIR = Path(__file__).resolve().parent
 DATA_DIR = PACKAGE_DIR / "data"
 CASES_DIR = DATA_DIR / "cases"
 TRACES_DIR = DATA_DIR / "traces"
+PROMPTS_DIR = PACKAGE_DIR / "llm" / "prompts"
+EVALUATION_RAW_DIR = PACKAGE_DIR.parent / "evaluation" / "results" / "raw"
 
 
 @dataclass(frozen=True)

@@ -49,3 +49,8 @@ This guide explains the core tools used in Agentic SRE without jargon.
 - **How Agentic SRE prevents it**:
   1. Logs are treated strictly as **data** inside structured JSON fields (`top_normalized_messages`), never concatenated into executable commands.
   2. Every coordinator output is strictly validated by Pydantic: `proposed_action.action` only accepts the 4 allowlisted `ActionType` enum values, `target_service` only accepts known `Service` enum values, and every `evidence` item must reference a real `finding_id`. Anything else is rejected, retried once, and safely escalated with `needs_human_review=true` and `proposed_action=null`.
+
+## 9. Structured Output, Temperature 0, and Why the LLM Cannot Execute Anything
+- **Structured output (`format` schema)**: Instead of hoping the local Ollama model writes valid JSON, we send the Pydantic JSON schema (`LLMDiagnosisOutput`) in Ollama's `"format"` field so token generation is constrained to valid JSON matching our exact keys and enum values.
+- **Temperature `0` + fixed `seed`**: Setting `temperature: 0` and a fixed `seed` makes local LLM output as deterministic and repeatable as possible so evaluation runs can be compared fairly.
+- **Why the LLM cannot execute anything**: The LLM only receives read-only JSON text and returns a JSON object. It has no shell, no Docker client, no network tool, and no code-execution access—only a separate validated Python executor (after human approval) can act on a proposal.

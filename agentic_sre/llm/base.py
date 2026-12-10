@@ -1,11 +1,41 @@
-"""LLM client interface and provider factory."""
+"""LLM client interface, call telemetry records, and provider factory."""
 
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
 from pydantic import BaseModel
+
+
+@dataclass(frozen=True)
+class LLMCallRecord:
+    """Per-attempt telemetry recorded by an LLM client."""
+
+    provider: str
+    model: str
+    raw_text: str
+    parse_result: str
+    error_detail: str | None = None
+    prompt_tokens: int | None = None
+    output_tokens: int | None = None
+    latency_ms: float = 0.0
+
+
+class LLMCallError(ValueError):
+    """Raised when an LLM call fails (network, timeout, HTTP, or invalid JSON)."""
+
+    def __init__(
+        self,
+        failure_type: str,
+        message: str,
+        *,
+        record: LLMCallRecord | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.failure_type = failure_type
+        self.record = record
 
 
 @runtime_checkable
@@ -22,7 +52,7 @@ class LLMClient(Protocol):
         ...
 
 
-def get_llm_client(provider: str | None = None) -> LLMClient:
+def get_llm_client(provider: str | None = None, model: str | None = None) -> LLMClient:
     """Instantiate the configured LLM provider (defaults to deterministic mock)."""
     selected = (provider or os.getenv("LLM_PROVIDER", "mock")).strip().lower()
     if selected == "mock":
@@ -32,5 +62,5 @@ def get_llm_client(provider: str | None = None) -> LLMClient:
     if selected == "ollama":
         from agentic_sre.llm.ollama import OllamaLLMClient
 
-        return OllamaLLMClient()
+        return OllamaLLMClient(model=model)
     raise ValueError(f"Unsupported LLM_PROVIDER '{selected}'. Use 'mock' or 'ollama'.")

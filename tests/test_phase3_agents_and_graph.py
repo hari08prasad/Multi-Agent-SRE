@@ -27,6 +27,7 @@ from agentic_sre.llm.ollama import OllamaLLMClient
 from agentic_sre.models import (
     ActionType,
     Diagnosis,
+    LLMDiagnosisOutput,
     RootCauseCategory,
     Service,
     Severity,
@@ -445,23 +446,16 @@ class _SequenceLLM:
 
 
 def _valid_raw_diag(incident_id: str, finding_id: str) -> dict[str, Any]:
+    del incident_id
     return {
-        "incident_id": incident_id,
-        "affected_service": "frontend",
         "root_cause_category": "bad_deploy",
-        "summary": "Frontend v2.0.0 returns 500s on /buy.",
+        "affected_service": "frontend",
+        "proposed_action": "rollback_deployment",
+        "target_service": "frontend",
         "confidence": 0.88,
-        "evidence": [{"finding_id": finding_id, "summary": "5xx rate elevated"}],
-        "proposed_action": {
-            "action": "rollback_deployment",
-            "target_service": "frontend",
-            "parameters": {},
-            "risk_level": "medium",
-            "rationale": "Roll back v2.0.0.",
-        },
-        "needs_human_review": False,
+        "evidence_finding_ids": [finding_id],
+        "short_rationale": "Frontend v2.0.0 returns 500s on /buy.",
         "alternatives": [],
-        "diagnosed_at": "2026-12-01T09:03:00+00:00",
     }
 
 
@@ -481,7 +475,13 @@ def test_invalid_llm_output_retries_once_and_falls_back() -> None:
             _valid_raw_diag(inc.id, valid_id),
         ]
     )
-    state_ok = run_investigation(backend=backend, case_id=case_id, llm_client=retry_ok_llm)
+    state_ok = run_investigation(
+        backend=backend,
+        case_id=case_id,
+        llm_client=retry_ok_llm,
+        traces_dir=None,
+        raw_log_dir=None,
+    )
     assert retry_ok_llm.calls == 2
     assert state_ok["diagnosis"].needs_human_review is False
     assert state_ok["diagnosis"].proposed_action is not None
@@ -489,7 +489,13 @@ def test_invalid_llm_output_retries_once_and_falls_back() -> None:
     # 2. Unknown finding_id rejected on both attempts -> fallback with no action.
     bad_evidence = _valid_raw_diag(inc.id, "f_does_not_exist")
     llm_bad_ev = _SequenceLLM([bad_evidence, bad_evidence])
-    state_bad_ev = run_investigation(backend=backend, case_id=case_id, llm_client=llm_bad_ev)
+    state_bad_ev = run_investigation(
+        backend=backend,
+        case_id=case_id,
+        llm_client=llm_bad_ev,
+        traces_dir=None,
+        raw_log_dir=None,
+    )
     assert llm_bad_ev.calls == 2
     assert state_bad_ev["diagnosis"].needs_human_review is True
     assert state_bad_ev["diagnosis"].proposed_action is None
@@ -497,7 +503,7 @@ def test_invalid_llm_output_retries_once_and_falls_back() -> None:
 
     # 3. Unknown action rejected -> fallback with no action.
     bad_action = _valid_raw_diag(inc.id, valid_id)
-    bad_action["proposed_action"]["action"] = "drop_all_tables"
+    bad_action["proposed_action"] = "drop_all_tables"
     llm_bad_act = _SequenceLLM([bad_action, bad_action])
     diag_bad_act = coordinate(inc, findings, llm_bad_act)
     assert llm_bad_act.calls == 2
@@ -506,7 +512,7 @@ def test_invalid_llm_output_retries_once_and_falls_back() -> None:
 
     # 4. Unknown target_service rejected -> fallback with no action.
     bad_svc = _valid_raw_diag(inc.id, valid_id)
-    bad_svc["proposed_action"]["target_service"] = "billing_v9"
+    bad_svc["target_service"] = "billing_v9"
     llm_bad_svc = _SequenceLLM([bad_svc, bad_svc])
     diag_bad_svc = coordinate(inc, findings, llm_bad_svc)
     assert llm_bad_svc.calls == 2
@@ -522,6 +528,8 @@ def test_llm_factory_and_ollama_mocked(monkeypatch: pytest.MonkeyPatch) -> None:
     client = get_llm_client()
     assert isinstance(client, OllamaLLMClient)
 
+    sample_payload = _valid_raw_diag("inc_1", "f_1")
+
     class _FakeHttpResp:
         def raise_for_status(self) -> None:
             return None
@@ -529,20 +537,25 @@ def test_llm_factory_and_ollama_mocked(monkeypatch: pytest.MonkeyPatch) -> None:
         def json(self) -> dict[str, Any]:
             return {
                 "message": {
-                    "content": '```json\n{"incident_id": "inc_1"}\n```',
-                }
+                    "content": f"```json\n{json.dumps(sample_payload)}\n```",
+                },
+                "prompt_eval_count": 320,
+                "eval_count": 48,
             }
 
     seen_urls: list[str] = []
 
     def _fake_post(url: str, json: dict[str, Any], timeout: float) -> _FakeHttpResp:
         seen_urls.append(url)
-        assert json["format"] == "json"
+        assert json["stream"] is False
+        assert json["format"] == LLMDiagnosisOutput.model_json_schema()
+        assert json["options"] == {"temperature": 0, "seed": 42, "num_ctx": 4096}
+        assert json["keep_alive"] == "5m"
         return _FakeHttpResp()
 
     monkeypatch.setattr("agentic_sre.llm.ollama.httpx.post", _fake_post)
-    out = client.complete_json("sys", "prompt", Diagnosis)
-    assert out == {"incident_id": "inc_1"}
+    out = client.complete_json("sys", "prompt", LLMDiagnosisOutput)
+    assert out == sample_payload
     assert seen_urls == ["http://localhost:11434/api/chat"]
 
 

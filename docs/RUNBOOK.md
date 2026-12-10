@@ -126,6 +126,12 @@ Run the read-only LangGraph investigation pipeline against the recorded sample c
 .\.venv\Scripts\python.exe -m agentic_sre investigate --all --mode single
 .\.venv\Scripts\python.exe -m agentic_sre investigate --all --mode threshold
 
+# Investigate using a local Ollama model (no data leaves the laptop)
+.\.venv\Scripts\python.exe -m agentic_sre investigate --case case_a1 --llm ollama --model qwen2.5:3b
+
+# Run unit tests without Docker or Ollama
+.\.venv\Scripts\python.exe -m pytest -m "not docker and not llm"
+
 # Run an ablation with only specific agents enabled
 .\.venv\Scripts\python.exe -m agentic_sre investigate --all --agents metrics,logs
 ```
@@ -166,7 +172,12 @@ Ensure the Docker Compose shop stack is running (`docker compose up -d --build`)
 
 > **Note on log sampling:** `scripts/capture_case.py` keeps **all** `WARNING`, `ERROR`, and `CRITICAL` log lines and samples `INFO` lines to at most 2 per service per 15-second bucket so bursty scenarios (such as `traffic_spike`) stay compact.
 
-## 10. General Troubleshooting
+## 10. Prompt Freeze & Reproducibility Protocol (Phase 3E Design Note)
+- **DEV-only tuning**: Prompts in `agentic_sre/llm/prompts/` may be tuned only against synthetic DEV and `real_dev` (max 6 versions per mode, tracked in `PROMPT_LOG.md`).
+- **Held-out freeze guard**: The upcoming Phase 3E evaluation script must refuse to run `held_out` or `real_held_out` sets unless the git working tree is clean (`git status --porcelain` is empty) and all prompt files are committed.
+- **Result provenance**: Every evaluation results file must record the git commit hash, Ollama model name, `seed`, `num_ctx`, and SHA-256 hashes of every prompt file (`agentic_sre/llm/prompts/`). Raw LLM responses are logged to `evaluation/results/raw/<run_id>.jsonl` (git-ignored).
+
+## 11. General Troubleshooting
 If a service fails to start in baseline mode:
 1. Run `docker compose ps` to see which container is unhealthy or exiting.
 2. Run `docker compose logs <service>` to inspect the JSON error message.

@@ -19,7 +19,8 @@ from __future__ import annotations
 import json
 import operator
 import time
-from datetime import datetime, timedelta
+import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated, Any, TypedDict
 
@@ -28,27 +29,32 @@ from pydantic import ValidationError
 
 from agentic_sre.agents.changes_agent import analyze_changes
 from agentic_sre.agents.coordinator import (
-    _SYSTEM_PROMPT,
-    _build_coordinator_prompt,
+    build_attempt_record,
     build_fallback_diagnosis,
-    prepare_coordinator_context,
+    build_multi_coordinator_prompt,
+    get_multi_system_prompt,
+    inspect_raw_llm_output,
+    validate_and_convert_llm_output,
+    write_raw_llm_log,
 )
 from agentic_sre.agents.detector import detect_incident
 from agentic_sre.agents.logs_agent import analyze_logs
 from agentic_sre.agents.metrics_agent import analyze_metrics
-from agentic_sre.config import DEFAULT_SETTINGS, TRACES_DIR, Settings
-from agentic_sre.llm.base import LLMClient, get_llm_client
+from agentic_sre.config import DEFAULT_SETTINGS, EVALUATION_RAW_DIR, TRACES_DIR, Settings
+from agentic_sre.llm.base import LLMCallError, LLMClient, get_llm_client
+from agentic_sre.llm.mock import compute_rule_evidence_score
+from agentic_sre.llm.prompts import hash_prompt_text
 from agentic_sre.models import (
     ActionType,
     Diagnosis,
     Finding,
     Incident,
     InvestigationMode,
+    LLMDiagnosisOutput,
     RiskLevel,
     RootCauseCategory,
     Severity,
     StepTrace,
-    validate_diagnosis_against_findings,
 )
 from agentic_sre.tools.interfaces import ObservabilityBackend, propose_action
 
@@ -56,18 +62,23 @@ from agentic_sre.tools.interfaces import ObservabilityBackend, propose_action
 class InvestigationState(TypedDict):
     """Shared typed state passed between LangGraph nodes."""
 
+    run_id: str
     case_id: str | None
     start: datetime
     end: datetime
     mode: str
     enabled_agents: tuple[str, ...]
     incident: Incident | None
-    # `operator.add` merges findings and step traces emitted in parallel by nodes.
+    # `operator.add` merges findings, step traces, and attempt telemetry emitted by nodes.
     findings: Annotated[list[Finding], operator.add]
     traces: Annotated[list[StepTrace], operator.add]
+    llm_attempts: Annotated[list[dict[str, Any]], operator.add]
     raw_diagnosis: dict[str, Any] | None
     diagnosis: Diagnosis | None
     validation_error: str | None
+    prompt_hash: str | None
+    system_prompt_hash: str | None
+    last_call_failure: str | None
     retry_count: int
 
 
@@ -150,6 +161,7 @@ def build_investigation_graph(
     backend: ObservabilityBackend,
     llm_client: LLMClient,
     settings: Settings = DEFAULT_SETTINGS,
+    raw_log_dir: Path | None = None,
 ) -> Any:
     """Compile and return the read-only LangGraph investigation workflow."""
 
@@ -299,21 +311,18 @@ def build_investigation_graph(
         incident = state["incident"]
         assert incident is not None
         findings = state["findings"]
-        ranked, diagnosed_at = prepare_coordinator_context(
+        attempt = state["retry_count"] + 1
+        system_prompt = get_multi_system_prompt()
+        sys_hash = hash_prompt_text(system_prompt)
+        prompt = build_multi_coordinator_prompt(
             incident=incident,
             findings=findings,
-            low_confidence_threshold=settings.low_confidence_threshold,
-        )
-        prompt = _build_coordinator_prompt(
-            incident=incident,
-            findings=findings,
-            ranked_hypotheses=ranked,
-            low_confidence_threshold=settings.low_confidence_threshold,
-            diagnosed_at=diagnosed_at,
             validation_error=state.get("validation_error"),
         )
+        p_hash = hash_prompt_text(prompt)
+
         try:
-            raw = llm_client.complete_json(_SYSTEM_PROMPT, prompt, Diagnosis)
+            raw = llm_client.complete_json(system_prompt, prompt, LLMDiagnosisOutput)
             dur = round((time.perf_counter() - t0) * 1000.0, 3)
             trace = StepTrace(
                 step="coordinator",
@@ -321,45 +330,151 @@ def build_investigation_graph(
                 output_summary=f"category={raw.get('root_cause_category')} service={raw.get('affected_service')}",
                 duration_ms=dur,
             )
-            return {"raw_diagnosis": raw, "validation_error": None, "traces": [trace]}
+            return {
+                "raw_diagnosis": raw,
+                "validation_error": None,
+                "prompt_hash": p_hash,
+                "system_prompt_hash": sys_hash,
+                "last_call_failure": None,
+                "traces": [trace],
+            }
+        except LLMCallError as exc:
+            dur = round((time.perf_counter() - t0) * 1000.0, 3)
+            attempt_rec = build_attempt_record(
+                run_id=state["run_id"],
+                case_id=state.get("case_id"),
+                mode=state["mode"],
+                attempt=attempt,
+                prompt_hash=p_hash,
+                system_prompt_hash=sys_hash,
+                parse_result=exc.failure_type,
+                llm_client=llm_client,
+                call_record=exc.record,
+                error_detail=str(exc),
+            )
+            write_raw_llm_log(raw_log_dir, attempt_rec)
+            trace = StepTrace(
+                step="coordinator",
+                input_summary=f"findings={len(findings)} retry={state['retry_count']}",
+                output_summary=f"error ({exc.failure_type}): {exc}",
+                duration_ms=dur,
+            )
+            return {
+                "raw_diagnosis": None,
+                "validation_error": str(exc),
+                "prompt_hash": p_hash,
+                "system_prompt_hash": sys_hash,
+                "last_call_failure": exc.failure_type,
+                "llm_attempts": [attempt_rec],
+                "traces": [trace],
+            }
         except (ValueError, TypeError, json.JSONDecodeError) as exc:
             dur = round((time.perf_counter() - t0) * 1000.0, 3)
+            attempt_rec = build_attempt_record(
+                run_id=state["run_id"],
+                case_id=state.get("case_id"),
+                mode=state["mode"],
+                attempt=attempt,
+                prompt_hash=p_hash,
+                system_prompt_hash=sys_hash,
+                parse_result="client_error",
+                llm_client=llm_client,
+                call_record=getattr(llm_client, "last_call", None),
+                error_detail=str(exc),
+            )
+            write_raw_llm_log(raw_log_dir, attempt_rec)
             trace = StepTrace(
                 step="coordinator",
                 input_summary=f"findings={len(findings)} retry={state['retry_count']}",
                 output_summary=f"error: {exc}",
                 duration_ms=dur,
             )
-            return {"raw_diagnosis": None, "validation_error": str(exc), "traces": [trace]}
+            return {
+                "raw_diagnosis": None,
+                "validation_error": str(exc),
+                "prompt_hash": p_hash,
+                "system_prompt_hash": sys_hash,
+                "last_call_failure": "client_error",
+                "llm_attempts": [attempt_rec],
+                "traces": [trace],
+            }
 
     def validate_node(state: InvestigationState) -> dict[str, Any]:
         t0 = time.perf_counter()
         incident = state["incident"]
         assert incident is not None
         findings = state["findings"]
+        attempt = state["retry_count"] + 1
         pre_error = state.get("validation_error")
         raw = state.get("raw_diagnosis")
+        p_hash = state.get("prompt_hash") or ""
+        sys_hash = state.get("system_prompt_hash") or ""
+        valid_ids = {f.id for f in findings}
 
         err_msg: str | None = pre_error
+        new_attempts: list[dict[str, Any]] = []
+
         if err_msg is None:
+            pre_counts = inspect_raw_llm_output(raw, valid_ids)
+            call_rec = getattr(llm_client, "last_call", None)
             try:
-                diagnosis = Diagnosis.model_validate(raw)
-                valid_ids = {f.id for f in findings}
-                validate_diagnosis_against_findings(diagnosis, valid_ids)
-                if diagnosis.confidence < settings.low_confidence_threshold:
-                    diagnosis = diagnosis.model_copy(
-                        update={"needs_human_review": True, "proposed_action": None}
-                    )
+                diagnosis = validate_and_convert_llm_output(
+                    raw=raw,
+                    incident=incident,
+                    findings=findings,
+                    low_confidence_threshold=settings.low_confidence_threshold,
+                    diagnosed_at=incident.detected_at,
+                )
+                attempt_rec = build_attempt_record(
+                    run_id=state["run_id"],
+                    case_id=state.get("case_id"),
+                    mode=state["mode"],
+                    attempt=attempt,
+                    prompt_hash=p_hash,
+                    system_prompt_hash=sys_hash,
+                    parse_result="ok",
+                    llm_client=llm_client,
+                    raw_payload=raw,
+                    call_record=call_rec,
+                    pre_validation_counts=pre_counts,
+                )
+                write_raw_llm_log(raw_log_dir, attempt_rec)
                 dur = round((time.perf_counter() - t0) * 1000.0, 3)
                 trace = StepTrace(
                     step="validate",
-                    input_summary=f"attempt={state['retry_count'] + 1}",
+                    input_summary=f"attempt={attempt}",
                     output_summary=f"valid conf={diagnosis.confidence:.2f} review={diagnosis.needs_human_review}",
                     duration_ms=dur,
                 )
-                return {"diagnosis": diagnosis, "validation_error": None, "traces": [trace]}
-            except (ValidationError, ValueError, TypeError) as exc:
+                return {
+                    "diagnosis": diagnosis,
+                    "validation_error": None,
+                    "llm_attempts": [attempt_rec],
+                    "traces": [trace],
+                }
+            except ValidationError as exc:
                 err_msg = str(exc)
+                failure_type = "schema_error"
+            except (ValueError, TypeError) as exc:
+                err_msg = str(exc)
+                failure_type = "validation_error"
+
+            attempt_rec = build_attempt_record(
+                run_id=state["run_id"],
+                case_id=state.get("case_id"),
+                mode=state["mode"],
+                attempt=attempt,
+                prompt_hash=p_hash,
+                system_prompt_hash=sys_hash,
+                parse_result=failure_type,
+                llm_client=llm_client,
+                raw_payload=raw,
+                call_record=call_rec,
+                error_detail=err_msg,
+                pre_validation_counts=pre_counts,
+            )
+            write_raw_llm_log(raw_log_dir, attempt_rec)
+            new_attempts.append(attempt_rec)
 
         dur = round((time.perf_counter() - t0) * 1000.0, 3)
         if state["retry_count"] == 0:
@@ -369,12 +484,18 @@ def build_investigation_graph(
                 output_summary=f"invalid ({err_msg}); retrying once",
                 duration_ms=dur,
             )
-            return {"validation_error": err_msg, "retry_count": 1, "traces": [trace]}
+            return {
+                "validation_error": err_msg,
+                "retry_count": 1,
+                "llm_attempts": new_attempts,
+                "traces": [trace],
+            }
 
         fallback = build_fallback_diagnosis(
             incident=incident,
             reason=f"LLM output failed validation after retry ({err_msg})",
             diagnosed_at=incident.detected_at,
+            rule_evidence_score=compute_rule_evidence_score(incident, findings),
         )
         trace = StepTrace(
             step="validate",
@@ -382,7 +503,12 @@ def build_investigation_graph(
             output_summary=f"fallback needs_human_review=True ({err_msg})",
             duration_ms=dur,
         )
-        return {"diagnosis": fallback, "validation_error": err_msg, "traces": [trace]}
+        return {
+            "diagnosis": fallback,
+            "validation_error": err_msg,
+            "llm_attempts": new_attempts,
+            "traces": [trace],
+        }
 
     def _route_after_detect(state: InvestigationState) -> list[str] | str:
         if state["incident"] is None:
@@ -452,14 +578,23 @@ def run_investigation(
     llm_client: LLMClient | None = None,
     settings: Settings = DEFAULT_SETTINGS,
     traces_dir: Path | None = TRACES_DIR,
+    raw_log_dir: Path | None = EVALUATION_RAW_DIR,
+    run_id: str | None = None,
 ) -> InvestigationState:
     """Run the LangGraph investigation workflow once and optionally persist per-step traces."""
     resolved_mode = mode.value if isinstance(mode, InvestigationMode) else InvestigationMode(mode).value
+    resolved_run_id = run_id or f"{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}_{uuid.uuid4().hex[:6]}"
     start, end = backend.get_time_range()
     client = llm_client or get_llm_client()
-    graph = build_investigation_graph(backend=backend, llm_client=client, settings=settings)
+    graph = build_investigation_graph(
+        backend=backend,
+        llm_client=client,
+        settings=settings,
+        raw_log_dir=raw_log_dir,
+    )
 
     initial_state: InvestigationState = {
+        "run_id": resolved_run_id,
         "case_id": case_id,
         "start": start,
         "end": end,
@@ -468,9 +603,13 @@ def run_investigation(
         "incident": None,
         "findings": [],
         "traces": [],
+        "llm_attempts": [],
         "raw_diagnosis": None,
         "diagnosis": None,
         "validation_error": None,
+        "prompt_hash": None,
+        "system_prompt_hash": None,
+        "last_call_failure": None,
         "retry_count": 0,
     }
     final_state: InvestigationState = graph.invoke(initial_state)

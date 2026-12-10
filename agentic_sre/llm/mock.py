@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
 from pydantic import BaseModel
 
+from agentic_sre.llm.base import LLMCallRecord
 from agentic_sre.models import (
     ActionType,
+    LLMDiagnosisOutput,
     RiskLevel,
     RootCauseCategory,
     Service,
@@ -349,8 +352,40 @@ def compute_confidence(best: dict[str, Any], ranked: list[dict[str, Any]]) -> fl
     return round(max(0.05, min(0.95, conf)), 3)
 
 
+def compute_rule_evidence_score(
+    incident: dict[str, Any] | BaseModel,
+    findings: list[dict[str, Any] | BaseModel],
+) -> float:
+    """Compute the rule-based calibrated evidence score as an independent cross-check."""
+    inc_dict = incident.model_dump(mode="json") if isinstance(incident, BaseModel) else incident
+    finding_dicts = [
+        f.model_dump(mode="json") if isinstance(f, BaseModel) else f for f in findings
+    ]
+    ranked = score_hypotheses(inc_dict, finding_dicts)
+    if not ranked:
+        return 0.2
+    return compute_confidence(ranked[0], ranked)
+
+
+def _normalize_compact_findings(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Map compact prompt finding keys (`source`, `text`) back to full Finding keys."""
+    normalized: list[dict[str, Any]] = []
+    for f in findings:
+        item = dict(f)
+        if "source_agent" not in item and "source" in item:
+            item["source_agent"] = item["source"]
+        if "detail" not in item and "text" in item:
+            item["detail"] = item["text"]
+        normalized.append(item)
+    return normalized
+
+
 class MockLLMClient:
-    """Deterministic pattern-scoring reasoner that emits strict Diagnosis JSON."""
+    """Deterministic pattern-scoring reasoner that emits strict Diagnosis or LLMDiagnosisOutput JSON."""
+
+    def __init__(self) -> None:
+        self.model = "mock-sre-v1"
+        self.last_call: LLMCallRecord | None = None
 
     def complete_json(
         self,
@@ -358,11 +393,13 @@ class MockLLMClient:
         prompt: str,
         schema: type[BaseModel],
     ) -> dict[str, Any]:
-        """Parse findings from `prompt`, score failure patterns, and return Diagnosis JSON."""
+        """Parse findings from `prompt`, score failure patterns, and return structured JSON."""
         del system  # Unused in deterministic mode.
+        t0 = time.perf_counter()
         payload = json.loads(prompt)
         incident: dict[str, Any] = payload["incident"]
-        findings: list[dict[str, Any]] = payload.get("findings", [])
+        raw_findings: list[dict[str, Any]] = payload.get("findings", [])
+        findings = _normalize_compact_findings(raw_findings)
         low_conf_threshold = float(payload.get("low_confidence_threshold", 0.6))
         diagnosed_at = payload.get("diagnosed_at") or incident["detected_at"]
 
@@ -370,18 +407,38 @@ class MockLLMClient:
 
         if not ranked:
             suspected = incident.get("suspected_services", [Service.FRONTEND.value])
-            return {
-                "incident_id": incident["id"],
-                "affected_service": suspected[0],
-                "root_cause_category": RootCauseCategory.UNKNOWN.value,
-                "summary": "Insufficient runtime evidence to determine root cause automatically.",
-                "confidence": 0.2,
-                "evidence": [],
-                "proposed_action": None,
-                "needs_human_review": True,
-                "alternatives": [],
-                "diagnosed_at": diagnosed_at,
-            }
+            if schema is LLMDiagnosisOutput:
+                out = {
+                    "root_cause_category": RootCauseCategory.UNKNOWN.value,
+                    "affected_service": suspected[0],
+                    "proposed_action": None,
+                    "target_service": None,
+                    "confidence": 0.2,
+                    "evidence_finding_ids": [],
+                    "short_rationale": "Insufficient runtime evidence to determine root cause automatically.",
+                    "alternatives": [],
+                }
+            else:
+                out = {
+                    "incident_id": incident["id"],
+                    "affected_service": suspected[0],
+                    "root_cause_category": RootCauseCategory.UNKNOWN.value,
+                    "summary": "Insufficient runtime evidence to determine root cause automatically.",
+                    "confidence": 0.2,
+                    "evidence": [],
+                    "proposed_action": None,
+                    "needs_human_review": True,
+                    "alternatives": [],
+                    "diagnosed_at": diagnosed_at,
+                }
+            self.last_call = LLMCallRecord(
+                provider="mock",
+                model=self.model,
+                raw_text=json.dumps(out),
+                parse_result="ok",
+                latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+            )
+            return out
 
         best = ranked[0]
         category = RootCauseCategory(best["category"])
@@ -401,9 +458,10 @@ class MockLLMClient:
                 fid,
             )
         )
+        chosen_ids = selected_ids[:4]
         evidence = [
             {"finding_id": fid, "summary": finding_by_id[fid]["detail"]}
-            for fid in selected_ids[:4]
+            for fid in chosen_ids
         ]
 
         alternatives = [
@@ -411,30 +469,57 @@ class MockLLMClient:
             for item in ranked[1:3]
         ]
 
-        proposed_action: dict[str, Any] | None = None
-        if not needs_review and category in ACTION_PLAYBOOK:
-            action_type, risk_level, rationale = ACTION_PLAYBOOK[category]
-            proposed_action = {
-                "action": action_type.value,
-                "target_service": target_service,
-                "parameters": {"reason_category": category.value},
-                "risk_level": risk_level.value,
-                "rationale": rationale,
-            }
-
         summary = (
             f"Observed {category.value.replace('_', ' ')} symptoms on {target_service} "
             f"(confidence {confidence:.2f}, {len(evidence)} supporting finding(s))."
         )
-        return {
-            "incident_id": incident["id"],
-            "affected_service": target_service,
-            "root_cause_category": category.value,
-            "summary": summary,
-            "confidence": confidence,
-            "evidence": evidence,
-            "proposed_action": proposed_action,
-            "needs_human_review": needs_review,
-            "alternatives": alternatives,
-            "diagnosed_at": diagnosed_at,
-        }
+
+        if schema is LLMDiagnosisOutput:
+            action_value: str | None = None
+            action_target: str | None = None
+            if not needs_review and category in ACTION_PLAYBOOK:
+                action_type, _risk_level, _rationale = ACTION_PLAYBOOK[category]
+                action_value = action_type.value
+                action_target = target_service
+            out = {
+                "root_cause_category": category.value,
+                "affected_service": target_service,
+                "proposed_action": action_value,
+                "target_service": action_target,
+                "confidence": confidence,
+                "evidence_finding_ids": chosen_ids,
+                "short_rationale": summary,
+                "alternatives": alternatives,
+            }
+        else:
+            proposed_action: dict[str, Any] | None = None
+            if not needs_review and category in ACTION_PLAYBOOK:
+                action_type, risk_level, rationale = ACTION_PLAYBOOK[category]
+                proposed_action = {
+                    "action": action_type.value,
+                    "target_service": target_service,
+                    "parameters": {"reason_category": category.value},
+                    "risk_level": risk_level.value,
+                    "rationale": rationale,
+                }
+            out = {
+                "incident_id": incident["id"],
+                "affected_service": target_service,
+                "root_cause_category": category.value,
+                "summary": summary,
+                "confidence": confidence,
+                "evidence": evidence,
+                "proposed_action": proposed_action,
+                "needs_human_review": needs_review,
+                "alternatives": alternatives,
+                "diagnosed_at": diagnosed_at,
+            }
+
+        self.last_call = LLMCallRecord(
+            provider="mock",
+            model=self.model,
+            raw_text=json.dumps(out),
+            parse_result="ok",
+            latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+        )
+        return out
