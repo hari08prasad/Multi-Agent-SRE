@@ -21,6 +21,12 @@ class LLMCallRecord:
     prompt_tokens: int | None = None
     output_tokens: int | None = None
     latency_ms: float = 0.0
+    load_duration_ms: float | None = None
+    prompt_eval_duration_ms: float | None = None
+    eval_duration_ms: float | None = None
+    prompt_tokens_per_sec: float | None = None
+    eval_tokens_per_sec: float | None = None
+    done_reason: str | None = None
 
 
 class LLMCallError(ValueError):

@@ -28,7 +28,16 @@ from agentic_sre.models import (
 from agentic_sre.tools.fake_backend import FakeBackend
 
 
-def _make_ollama_response(content: str, prompt_tokens: int = 410, output_tokens: int = 55) -> Any:
+def _make_ollama_response(
+    content: str,
+    prompt_tokens: int = 410,
+    output_tokens: int = 55,
+    *,
+    load_duration_ns: int = 250_000_000,
+    prompt_eval_duration_ns: int = 500_000_000,
+    eval_duration_ns: int = 1_100_000_000,
+    done_reason: str = "stop",
+) -> Any:
     class _Resp:
         def raise_for_status(self) -> None:
             return None
@@ -38,6 +47,10 @@ def _make_ollama_response(content: str, prompt_tokens: int = 410, output_tokens:
                 "message": {"content": content},
                 "prompt_eval_count": prompt_tokens,
                 "eval_count": output_tokens,
+                "load_duration": load_duration_ns,
+                "prompt_eval_duration": prompt_eval_duration_ns,
+                "eval_duration": eval_duration_ns,
+                "done_reason": done_reason,
             }
 
     return _Resp()
@@ -65,6 +78,7 @@ def test_ollama_valid_reply_records_tokens_and_writes_raw_log(
     monkeypatch.setenv("OLLAMA_TIMEOUT", "45")
     monkeypatch.setenv("OLLAMA_KEEP_ALIVE", "2m")
     monkeypatch.setenv("OLLAMA_SEED", "99")
+    monkeypatch.setenv("OLLAMA_NUM_PREDICT", "350")
 
     backend = FakeBackend(CASES_DIR / "case_a1")
     start, end = backend.get_time_range()
@@ -101,7 +115,12 @@ def test_ollama_valid_reply_records_tokens_and_writes_raw_log(
     assert req["stream"] is False
     assert req["format"] == LLMDiagnosisOutput.model_json_schema()
     assert req["keep_alive"] == "2m"
-    assert req["options"] == {"temperature": 0, "seed": 99, "num_ctx": 4096}
+    assert req["options"] == {
+        "temperature": 0,
+        "seed": 99,
+        "num_ctx": 4096,
+        "num_predict": 350,
+    }
 
     diag = state["diagnosis"]
     assert isinstance(diag, Diagnosis)
@@ -118,6 +137,12 @@ def test_ollama_valid_reply_records_tokens_and_writes_raw_log(
     assert attempts[0]["parse_result"] == "ok"
     assert attempts[0]["prompt_tokens"] == 410
     assert attempts[0]["output_tokens"] == 55
+    assert attempts[0]["load_duration_ms"] == 250.0
+    assert attempts[0]["prompt_eval_duration_ms"] == 500.0
+    assert attempts[0]["eval_duration_ms"] == 1100.0
+    assert attempts[0]["prompt_tokens_per_sec"] == 820.0
+    assert attempts[0]["eval_tokens_per_sec"] == 50.0
+    assert attempts[0]["done_reason"] == "stop"
     assert attempts[0]["disallowed_action"] == 0
     assert attempts[0]["disallowed_service"] == 0
 
@@ -136,6 +161,7 @@ def test_ollama_valid_reply_records_tokens_and_writes_raw_log(
     "scenario,expected_failure",
     [
         ("invalid_json", "invalid_json"),
+        ("truncated", "truncated"),
         ("schema_error", "schema_error"),
         ("timeout", "timeout"),
         ("network_error", "network_error"),
@@ -156,6 +182,8 @@ def test_ollama_failure_retries_once_then_safe_fallback(
         calls += 1
         if scenario == "invalid_json":
             return _make_ollama_response("{not valid json")
+        if scenario == "truncated":
+            return _make_ollama_response('{"root_cause_category": "bad_deploy"', done_reason="length")
         if scenario == "schema_error":
             return _make_ollama_response('{"root_cause_category": "bad_deploy"}')
         if scenario == "timeout":
@@ -364,6 +392,49 @@ def test_cli_llm_and_model_flags(
     out = json.loads(capsys.readouterr().out)
     assert out["diagnosis"]["root_cause_category"] == "bad_deploy"
     assert out["diagnosis"]["rule_evidence_score"] is not None
+
+
+def test_schema_allows_null_action_and_warmup_records_load_duration(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    schema = LLMDiagnosisOutput.model_json_schema()
+    assert set(schema["required"]) == {
+        "root_cause_category",
+        "affected_service",
+        "proposed_action",
+        "target_service",
+        "confidence",
+        "evidence_finding_ids",
+        "short_rationale",
+        "alternatives",
+    }
+    assert any(opt.get("type") == "null" for opt in schema["properties"]["proposed_action"]["anyOf"])
+    assert any(opt.get("type") == "null" for opt in schema["properties"]["target_service"]["anyOf"])
+
+    no_action_out = LLMDiagnosisOutput.model_validate(
+        {
+            "root_cause_category": "unknown",
+            "affected_service": "frontend",
+            "proposed_action": None,
+            "target_service": None,
+            "confidence": 0.4,
+            "evidence_finding_ids": ["f_1"],
+            "short_rationale": "Weak single-source signal; human review needed.",
+            "alternatives": [],
+        }
+    )
+    assert no_action_out.proposed_action is None
+    assert no_action_out.target_service is None
+
+    monkeypatch.setattr(
+        "agentic_sre.llm.ollama.httpx.post",
+        lambda *args, **kwargs: _make_ollama_response("{}", prompt_tokens=5, output_tokens=1, load_duration_ns=1_500_000_000),
+    )
+    client = OllamaLLMClient(model="qwen2.5:3b")
+    warm = client.warmup()
+    assert warm.parse_result == "warmup"
+    assert warm.load_duration_ms == 1500.0
+    assert client.call_history == []
 
 
 @pytest.mark.llm

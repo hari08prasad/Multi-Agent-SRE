@@ -29,6 +29,41 @@ def _strip_code_fences(raw_text: str) -> str:
     return text
 
 
+def _ns_to_ms(ns: Any) -> float | None:
+    if isinstance(ns, (int, float)) and ns >= 0:
+        return round(float(ns) / 1_000_000.0, 2)
+    return None
+
+
+def _tokens_per_sec(count: Any, duration_ns: Any) -> float | None:
+    if (
+        isinstance(count, (int, float))
+        and isinstance(duration_ns, (int, float))
+        and count > 0
+        and duration_ns > 0
+    ):
+        return round(float(count) / (float(duration_ns) / 1_000_000_000.0), 2)
+    return None
+
+
+def _extract_ollama_metrics(body: dict[str, Any]) -> dict[str, Any]:
+    prompt_tokens = body.get("prompt_eval_count")
+    output_tokens = body.get("eval_count")
+    load_ns = body.get("load_duration")
+    prompt_ns = body.get("prompt_eval_duration")
+    eval_ns = body.get("eval_duration")
+    return {
+        "prompt_tokens": prompt_tokens,
+        "output_tokens": output_tokens,
+        "load_duration_ms": _ns_to_ms(load_ns),
+        "prompt_eval_duration_ms": _ns_to_ms(prompt_ns),
+        "eval_duration_ms": _ns_to_ms(eval_ns),
+        "prompt_tokens_per_sec": _tokens_per_sec(prompt_tokens, prompt_ns),
+        "eval_tokens_per_sec": _tokens_per_sec(output_tokens, eval_ns),
+        "done_reason": body.get("done_reason"),
+    }
+
+
 class OllamaLLMClient:
     """Synchronous client calling Ollama's /api/chat with JSON-schema structured output."""
 
@@ -40,6 +75,7 @@ class OllamaLLMClient:
         keep_alive: str | None = None,
         seed: int | None = None,
         num_ctx: int = 4096,
+        num_predict: int | None = None,
     ) -> None:
         self.base_url = (base_url or os.getenv("OLLAMA_URL", "http://localhost:11434")).rstrip("/")
         self.model = model or os.getenv("OLLAMA_MODEL", "qwen2.5:7b")
@@ -55,8 +91,15 @@ class OllamaLLMClient:
         raw_seed = seed if seed is not None else int(os.getenv("OLLAMA_SEED", "42"))
         self.seed = int(raw_seed)
         self.num_ctx = int(num_ctx)
+        raw_predict = (
+            num_predict
+            if num_predict is not None
+            else int(os.getenv("OLLAMA_NUM_PREDICT", "400"))
+        )
+        self.num_predict = int(raw_predict)
 
         self.last_call: LLMCallRecord | None = None
+        self.last_warmup: LLMCallRecord | None = None
         self.call_history: list[LLMCallRecord] = []
 
     def _record(self, rec: LLMCallRecord) -> LLMCallRecord:
@@ -64,29 +107,7 @@ class OllamaLLMClient:
         self.call_history.append(rec)
         return rec
 
-    def complete_json(
-        self,
-        system: str,
-        prompt: str,
-        schema: type[BaseModel],
-    ) -> dict[str, Any]:
-        """Request structured JSON matching `schema` from the local Ollama server."""
-        payload = {
-            "model": self.model,
-            "stream": False,
-            "format": schema.model_json_schema(),
-            "keep_alive": self.keep_alive,
-            "options": {
-                "temperature": 0,
-                "seed": self.seed,
-                "num_ctx": self.num_ctx,
-            },
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": prompt},
-            ],
-        }
-
+    def _post_chat(self, payload: dict[str, Any]) -> tuple[dict[str, Any], float]:
         t0 = time.perf_counter()
         try:
             resp = httpx.post(
@@ -157,11 +178,84 @@ class OllamaLLMClient:
             logger.warning("Ollama call failed: invalid JSON envelope")
             raise LLMCallError("invalid_json", f"Invalid JSON envelope: {exc}", record=rec) from exc
 
-        content = str(body.get("message", {}).get("content", ""))
-        prompt_tokens = body.get("prompt_eval_count")
-        output_tokens = body.get("eval_count")
-        cleaned = _strip_code_fences(content)
+        return body, latency_ms
 
+    def warmup(self) -> LLMCallRecord:
+        """Load the model into memory before timed investigation calls."""
+        payload = {
+            "model": self.model,
+            "stream": False,
+            "keep_alive": self.keep_alive,
+            "options": {
+                "temperature": 0,
+                "seed": self.seed,
+                "num_ctx": self.num_ctx,
+                "num_predict": 1,
+            },
+            "messages": [{"role": "user", "content": "OK"}],
+        }
+        body, latency_ms = self._post_chat(payload)
+        metrics = _extract_ollama_metrics(body)
+        content = str(body.get("message", {}).get("content", ""))
+        rec = LLMCallRecord(
+            provider="ollama",
+            model=self.model,
+            raw_text=content,
+            parse_result="warmup",
+            latency_ms=latency_ms,
+            **metrics,
+        )
+        self.last_warmup = rec
+        return rec
+
+    def complete_json(
+        self,
+        system: str,
+        prompt: str,
+        schema: type[BaseModel],
+    ) -> dict[str, Any]:
+        """Request structured JSON matching `schema` from the local Ollama server."""
+        payload = {
+            "model": self.model,
+            "stream": False,
+            "format": schema.model_json_schema(),
+            "keep_alive": self.keep_alive,
+            "options": {
+                "temperature": 0,
+                "seed": self.seed,
+                "num_ctx": self.num_ctx,
+                "num_predict": self.num_predict,
+            },
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": prompt},
+            ],
+        }
+
+        body, latency_ms = self._post_chat(payload)
+        metrics = _extract_ollama_metrics(body)
+        content = str(body.get("message", {}).get("content", ""))
+
+        if metrics["done_reason"] == "length":
+            rec = self._record(
+                LLMCallRecord(
+                    provider="ollama",
+                    model=self.model,
+                    raw_text=content,
+                    parse_result="truncated",
+                    error_detail=f"Reply truncated at num_predict={self.num_predict}",
+                    latency_ms=latency_ms,
+                    **metrics,
+                )
+            )
+            logger.warning("Ollama call failed: truncated at num_predict=%s", self.num_predict)
+            raise LLMCallError(
+                "truncated",
+                f"Ollama reply truncated at num_predict={self.num_predict}",
+                record=rec,
+            )
+
+        cleaned = _strip_code_fences(content)
         try:
             parsed = json.loads(cleaned)
         except (json.JSONDecodeError, TypeError) as exc:
@@ -172,9 +266,8 @@ class OllamaLLMClient:
                     raw_text=content,
                     parse_result="invalid_json",
                     error_detail=str(exc),
-                    prompt_tokens=prompt_tokens,
-                    output_tokens=output_tokens,
                     latency_ms=latency_ms,
+                    **metrics,
                 )
             )
             logger.warning("Ollama call failed: invalid_json content")
@@ -188,9 +281,8 @@ class OllamaLLMClient:
                     raw_text=content,
                     parse_result="invalid_json",
                     error_detail="JSON root must be an object",
-                    prompt_tokens=prompt_tokens,
-                    output_tokens=output_tokens,
                     latency_ms=latency_ms,
+                    **metrics,
                 )
             )
             logger.warning("Ollama call failed: JSON root not an object")
@@ -204,9 +296,8 @@ class OllamaLLMClient:
                 model=self.model,
                 raw_text=content,
                 parse_result="ok",
-                prompt_tokens=prompt_tokens,
-                output_tokens=output_tokens,
                 latency_ms=latency_ms,
+                **metrics,
             )
         )
         return parsed

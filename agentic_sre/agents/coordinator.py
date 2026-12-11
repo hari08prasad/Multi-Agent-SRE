@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -29,6 +30,7 @@ from agentic_sre.models import (
 
 _ALLOWED_ACTIONS = frozenset(a.value for a in ActionType)
 _ALLOWED_SERVICES = frozenset(s.value for s in Service)
+_LOGGER = logging.getLogger(__name__)
 
 
 def get_multi_system_prompt() -> str:
@@ -211,6 +213,15 @@ def validate_and_convert_llm_output(
 
 def write_raw_llm_log(raw_log_dir: Path | None, record: dict[str, Any]) -> None:
     """Append one raw LLM attempt record to `evaluation/results/raw/<run_id>.jsonl`."""
+    if record.get("parse_result") != "ok":
+        _LOGGER.warning(
+            "LLM attempt %s failed (%s) for case=%s: %s | raw=%s",
+            record.get("attempt"),
+            record.get("parse_result"),
+            record.get("case_id"),
+            record.get("error_detail"),
+            record.get("raw_text"),
+        )
     if raw_log_dir is None:
         return
     raw_log_dir.mkdir(parents=True, exist_ok=True)
@@ -266,6 +277,12 @@ def build_attempt_record(
         "prompt_tokens": call_record.prompt_tokens if call_record else None,
         "output_tokens": call_record.output_tokens if call_record else None,
         "latency_ms": call_record.latency_ms if call_record else None,
+        "load_duration_ms": call_record.load_duration_ms if call_record else None,
+        "prompt_eval_duration_ms": call_record.prompt_eval_duration_ms if call_record else None,
+        "eval_duration_ms": call_record.eval_duration_ms if call_record else None,
+        "prompt_tokens_per_sec": call_record.prompt_tokens_per_sec if call_record else None,
+        "eval_tokens_per_sec": call_record.eval_tokens_per_sec if call_record else None,
+        "done_reason": call_record.done_reason if call_record else None,
         "disallowed_action": counts["disallowed_action"],
         "disallowed_service": counts["disallowed_service"],
         "unknown_evidence_ids": counts["unknown_evidence_ids"],

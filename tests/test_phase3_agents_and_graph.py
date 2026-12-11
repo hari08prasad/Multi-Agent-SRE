@@ -549,7 +549,12 @@ def test_llm_factory_and_ollama_mocked(monkeypatch: pytest.MonkeyPatch) -> None:
         seen_urls.append(url)
         assert json["stream"] is False
         assert json["format"] == LLMDiagnosisOutput.model_json_schema()
-        assert json["options"] == {"temperature": 0, "seed": 42, "num_ctx": 4096}
+        assert json["options"] == {
+            "temperature": 0,
+            "seed": 42,
+            "num_ctx": 4096,
+            "num_predict": 400,
+        }
         assert json["keep_alive"] == "5m"
         return _FakeHttpResp()
 
