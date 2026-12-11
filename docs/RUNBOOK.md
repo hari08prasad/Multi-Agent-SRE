@@ -182,3 +182,44 @@ If a service fails to start in baseline mode:
 1. Run `docker compose ps` to see which container is unhealthy or exiting.
 2. Run `docker compose logs <service>` to inspect the JSON error message.
 3. Verify `.env` exists and ports `5432`, `8000–8003` are not already in use.
+
+## 12. Phase 4: Approval UI, Safe Executor & Live Snapshot (PowerShell)
+
+### Start the Approval Service (127.0.0.1 only)
+```powershell
+.\.venv\Scripts\python.exe -m approval_service.app --port 8050 --verify-window 90
+```
+Open `http://127.0.0.1:8050/` in your browser. By default, **DRY-RUN is ON** and **KILL SWITCH is OFF**.
+
+### Run a Live Snapshot & Submit Diagnosis to the Approval UI
+1. Ensure the Docker shop stack is running (`docker compose up -d`).
+2. Optionally inject a fault (e.g., `bad_deploy_5xx` or `memory_leak`):
+   ```powershell
+   .\.venv\Scripts\python.exe -m faultinjector inject bad_deploy_5xx
+   ```
+3. Record ~3 minutes (180s) of read-only live telemetry, run `agentic_sre` (`--llm mock` or `--llm ollama`), and submit the resulting `Diagnosis` to `http://127.0.0.1:8050`:
+   ```powershell
+   .\.venv\Scripts\python.exe scripts\live_snapshot.py --duration-seconds 180 --llm mock
+   ```
+   *(Limit: because `live_snapshot.py` has no prior quiet baseline before the snapshot starts, faults like `traffic_spike` that rely on baseline-vs-spike ratios are harder to detect until Phase 5 adds Prometheus.)*
+4. In the UI at `http://127.0.0.1:8050/`:
+   - Enter your operator name (recorded as `human:<name>`).
+   - Inspect `summary`, `affected_service`, `confidence` alongside `rule_evidence_score`, `evidence` finding IDs, and `proposed_action` (`risk_level`, `rationale`).
+   - Click **Approve Action** (hash-bound, single-use, 10-minute expiry) or **Reject** (requires a reason).
+   - Keep **DRY-RUN: ON** to preview the exact `docker compose` command, or click **Disable Dry-Run (Go Live)** and confirm to run real Docker remediation + 90s post-action verification.
+   - Always run `.\.venv\Scripts\python.exe -m faultinjector reset` between fault demos to restore clean `faultinjector` state.
+
+### Verify the Hash-Chained Audit Log
+```powershell
+.\.venv\Scripts\python.exe -m approval_service.audit verify
+```
+Returns exit code `0` if every entry's `seq`, `prev_hash`, and `entry_hash` are intact, or exit code `1` with the exact line and mismatch if tampered.
+
+### Run Phase 4 Tests
+```powershell
+# Unit tests (no Docker required)
+.\.venv\Scripts\python.exe -m pytest -k "phase4" -m "not docker" -v
+
+# All Phase 4 tests including live Docker check
+.\.venv\Scripts\python.exe -m pytest -k "phase4" -v
+```

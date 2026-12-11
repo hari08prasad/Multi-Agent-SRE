@@ -1,0 +1,572 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="session-token" content="__SESSION_TOKEN__" />
+  <title>Agentic SRE — Phase 4 Approval Console</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --panel-alt: #162032;
+      --border: #334155;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --purple: #a855f7;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 20px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+    }
+    .brand { font-weight: 700; font-size: 1.05rem; }
+    .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    input, textarea {
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 0.9rem;
+    }
+    button {
+      border: 1px solid var(--border);
+      background: #273549;
+      color: var(--text);
+      border-radius: 6px;
+      padding: 6px 12px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover:not(:disabled) { filter: brightness(1.12); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-approve { background: #15803d; border-color: #16a34a; }
+    .btn-execute { background: #0369a1; border-color: #0284c7; }
+    .btn-reject { background: #991b1b; border-color: #dc2626; }
+    .btn-warn { background: #92400e; border-color: #d97706; }
+    .pill {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+    .pill-dry-on { background: rgba(245, 158, 11, 0.2); color: #fbbf24; border: 1px solid #d97706; }
+    .pill-dry-off { background: rgba(239, 68, 68, 0.2); color: #f87171; border: 1px solid #ef4444; }
+    .pill-ks-on { background: #b91c1c; color: #fff; }
+    .pill-ks-off { background: rgba(34, 197, 94, 0.18); color: #4ade80; border: 1px solid #16a34a; }
+    .status-pending { background: rgba(245, 158, 11, 0.2); color: #fbbf24; }
+    .status-approved { background: rgba(56, 189, 248, 0.2); color: #38bdf8; }
+    .status-executing, .status-verifying { background: rgba(168, 85, 247, 0.22); color: #d8b4fe; }
+    .status-recovered { background: rgba(34, 197, 94, 0.2); color: #4ade80; }
+    .status-not_recovered, .status-failed, .status-rejected { background: rgba(239, 68, 68, 0.2); color: #f87171; }
+    .status-executed, .status-expired { background: rgba(148, 163, 184, 0.2); color: #cbd5e1; }
+    main {
+      display: grid;
+      grid-template-columns: 340px 1fr;
+      gap: 16px;
+      padding: 16px 20px;
+      max-width: 1440px;
+      margin: 0 auto;
+    }
+    @media (max-width: 960px) { main { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px;
+    }
+    .card h2, .card h3 { margin: 0 0 10px; font-size: 1rem; }
+    .incident-item {
+      padding: 10px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      margin-bottom: 8px;
+      cursor: pointer;
+      background: var(--panel-alt);
+    }
+    .incident-item.selected { border-color: var(--accent); background: #1b2a42; }
+    .muted { color: var(--muted); font-size: 0.85rem; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.82rem; }
+    .kv-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 10px;
+      margin: 10px 0;
+    }
+    .kv {
+      background: var(--panel-alt);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 10px;
+    }
+    .kv .label { font-size: 0.74rem; color: var(--muted); text-transform: uppercase; }
+    .kv .val { font-size: 0.95rem; font-weight: 700; margin-top: 2px; }
+    .banner {
+      padding: 10px 12px;
+      border-radius: 6px;
+      margin: 10px 0;
+      border: 1px solid var(--border);
+    }
+    .banner-review { background: rgba(245, 158, 11, 0.14); border-color: #d97706; color: #fde68a; }
+    .banner-escalate { background: rgba(239, 68, 68, 0.16); border-color: #ef4444; color: #fecaca; }
+    .banner-ok { background: rgba(34, 197, 94, 0.14); border-color: #16a34a; color: #bbf7d0; }
+    .evidence-list { list-style: none; padding: 0; margin: 8px 0; }
+    .evidence-list li {
+      padding: 6px 8px;
+      border-left: 3px solid var(--accent);
+      background: var(--panel-alt);
+      margin-bottom: 6px;
+      font-size: 0.88rem;
+    }
+    .action-box {
+      background: var(--panel-alt);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 12px;
+      margin: 10px 0;
+    }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+    .audit-section { max-width: 1440px; margin: 0 auto 24px; padding: 0 20px; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+    th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+    #toast {
+      position: fixed;
+      bottom: 16px;
+      right: 16px;
+      background: #0f172a;
+      border: 1px solid var(--accent);
+      padding: 10px 14px;
+      border-radius: 6px;
+      display: none;
+      max-width: 420px;
+      z-index: 50;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <div class="brand">Agentic SRE — Phase 4 Human Approval Console</div>
+      <div class="muted">127.0.0.1 only • Single-use hash-bound approvals • No automatic remediation</div>
+    </div>
+    <div class="controls">
+      <label class="muted">Operator:
+        <input id="operatorName" type="text" value="alice" placeholder="your name" size="12" />
+      </label>
+      <span id="dryRunBadge" class="pill pill-dry-on">DRY-RUN: ON</span>
+      <button id="toggleDryRunBtn" onclick="toggleDryRun()">Switch Dry-Run</button>
+      <span id="killSwitchBadge" class="pill pill-ks-off">KILL SWITCH: OFF</span>
+      <button id="toggleKillSwitchBtn" class="btn-reject" onclick="toggleKillSwitch()">Enable Kill Switch</button>
+      <button onclick="refreshAll()">Refresh</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <h2 style="margin:0;">Incidents</h2>
+        <span id="incidentCount" class="muted">0</span>
+      </div>
+      <div id="incidentList" class="muted">Loading incidents...</div>
+    </section>
+
+    <section class="card" id="detailCard">
+      <h2>Incident Detail</h2>
+      <div id="incidentDetail" class="muted">Select an incident from the list to inspect evidence and act.</div>
+    </section>
+  </main>
+
+  <section class="audit-section">
+    <div class="card">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;">
+        <h2 style="margin:0;">Audit Log (Hash-Chained JSONL)</h2>
+        <div class="controls">
+          <span id="chainStatus" class="muted">Chain not checked yet</span>
+          <button onclick="verifyAuditChain()">Verify Hash Chain</button>
+        </div>
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Timestamp</th>
+              <th>Event</th>
+              <th>Actor</th>
+              <th>Incident</th>
+              <th>Action Hash</th>
+              <th>Entry Hash</th>
+            </tr>
+          </thead>
+          <tbody id="auditBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <div id="toast"></div>
+
+  <script>
+    const SESSION_TOKEN = document.querySelector('meta[name="session-token"]').getAttribute('content');
+    let selectedIncidentId = null;
+    let currentStatus = null;
+    let pollTimer = null;
+
+    function showToast(msg, isError = false) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.style.borderColor = isError ? '#ef4444' : '#38bdf8';
+      el.style.display = 'block';
+      setTimeout(() => { el.style.display = 'none'; }, 5000);
+    }
+
+    function operatorName() {
+      const val = document.getElementById('operatorName').value.trim();
+      if (!val) throw new Error('Enter your Operator name in the top bar first.');
+      return val;
+    }
+
+    async function apiFetch(url, options = {}) {
+      const headers = Object.assign({}, options.headers || {});
+      if (options.method && options.method !== 'GET') {
+        headers['X-Session-Token'] = SESSION_TOKEN;
+        headers['Content-Type'] = 'application/json';
+      }
+      const resp = await fetch(url, Object.assign({}, options, { headers }));
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        throw new Error(data.detail || `HTTP ${resp.status}`);
+      }
+      return data;
+    }
+
+    function esc(text) {
+      const div = document.createElement('div');
+      div.textContent = text == null ? '' : String(text);
+      return div.innerHTML;
+    }
+
+    async function loadStatus() {
+      currentStatus = await apiFetch('/api/status');
+      const dryBadge = document.getElementById('dryRunBadge');
+      const dryBtn = document.getElementById('toggleDryRunBtn');
+      if (currentStatus.dry_run) {
+        dryBadge.textContent = 'DRY-RUN: ON';
+        dryBadge.className = 'pill pill-dry-on';
+        dryBtn.textContent = 'Disable Dry-Run (Go Live)';
+      } else {
+        dryBadge.textContent = 'DRY-RUN: OFF (LIVE)';
+        dryBadge.className = 'pill pill-dry-off';
+        dryBtn.textContent = 'Enable Dry-Run';
+      }
+
+      const ksBadge = document.getElementById('killSwitchBadge');
+      const ksBtn = document.getElementById('toggleKillSwitchBtn');
+      if (currentStatus.kill_switch.enabled) {
+        ksBadge.textContent = 'KILL SWITCH: ON';
+        ksBadge.className = 'pill pill-ks-on';
+        ksBtn.textContent = 'Clear Kill Switch';
+        ksBtn.className = 'btn-warn';
+      } else {
+        ksBadge.textContent = 'KILL SWITCH: OFF';
+        ksBadge.className = 'pill pill-ks-off';
+        ksBtn.textContent = 'Enable Kill Switch';
+        ksBtn.className = 'btn-reject';
+      }
+    }
+
+    async function loadIncidents() {
+      const items = await apiFetch('/api/incidents');
+      document.getElementById('incidentCount').textContent = `${items.length} total`;
+      const container = document.getElementById('incidentList');
+      if (!items.length) {
+        container.innerHTML = '<div class="muted">No incidents submitted yet. Run scripts/live_snapshot.py or POST /api/incidents.</div>';
+        return;
+      }
+      if (!selectedIncidentId || !items.some(i => i.id === selectedIncidentId)) {
+        selectedIncidentId = items[0].id;
+      }
+      container.innerHTML = items.map(item => {
+        const sel = item.id === selectedIncidentId ? 'selected' : '';
+        const d = item.diagnosis;
+        return `
+          <div class="incident-item ${sel}" onclick="selectIncident('${esc(item.id)}')">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+              <span class="mono">${esc(item.id)}</span>
+              <span class="pill status-${esc(item.status)}">${esc(item.status)}</span>
+            </div>
+            <div style="margin-top:4px;font-weight:600;">${esc(d.affected_service)} • ${esc(d.root_cause_category)}</div>
+            <div class="muted">Confidence ${Number(d.confidence).toFixed(2)} | Rule score ${d.rule_evidence_score != null ? Number(d.rule_evidence_score).toFixed(2) : 'n/a'}</div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function selectIncident(id) {
+      selectedIncidentId = id;
+      let viewer = '';
+      try { viewer = encodeURIComponent(operatorName()); } catch (_) {}
+      const rec = await apiFetch(`/api/incidents/${encodeURIComponent(id)}${viewer ? '?viewer=' + viewer : ''}`);
+      renderIncidentDetail(rec);
+      await loadIncidents();
+      await loadAudit();
+    }
+
+    async function refreshSelected() {
+      if (!selectedIncidentId) return;
+      const rec = await apiFetch(`/api/incidents/${encodeURIComponent(selectedIncidentId)}`);
+      renderIncidentDetail(rec);
+      if (rec.status === 'executing' || rec.status === 'verifying') {
+        if (!pollTimer) {
+          pollTimer = setInterval(async () => {
+            await refreshSelected();
+            await loadIncidents();
+            await loadAudit();
+          }, 2000);
+        }
+      } else if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    }
+
+    function renderIncidentDetail(rec) {
+      const d = rec.diagnosis;
+      const ruleScore = d.rule_evidence_score != null ? Number(d.rule_evidence_score).toFixed(3) : 'n/a';
+      const evidenceHtml = (d.evidence || []).map(ev =>
+        `<li><span class="mono">[${esc(ev.finding_id)}]</span> ${esc(ev.summary)}</li>`
+      ).join('') || '<li>No evidence items attached.</li>';
+
+      let actionHtml = '';
+      if (!d.proposed_action) {
+        actionHtml = `
+          <div class="banner banner-review">
+            <strong>Needs human review — no action proposed.</strong><br/>
+            This diagnosis does not include an automated remediation proposal. Inspect evidence and reject/close or handle manually.
+          </div>
+        `;
+      } else {
+        const pa = d.proposed_action;
+        actionHtml = `
+          <div class="action-box">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <strong>Proposed Action: <span class="mono">${esc(pa.action)}</span> on <span class="mono">${esc(pa.target_service)}</span></strong>
+              <span class="pill status-pending">Risk: ${esc(pa.risk_level)}</span>
+            </div>
+            <div style="margin-top:6px;">${esc(pa.rationale)}</div>
+            <div class="muted mono" style="margin-top:6px;">
+              parameters=${esc(JSON.stringify(pa.parameters))} | action_hash=${esc(rec.action_hash)}
+            </div>
+          </div>
+        `;
+      }
+
+      let controlsHtml = '';
+      if (rec.status === 'pending') {
+        controlsHtml = `
+          <div class="row">
+            ${d.proposed_action ? `<button class="btn-approve" onclick="approveIncident('${esc(rec.id)}', '${esc(rec.action_hash)}')">Approve Action</button>` : ''}
+            <input id="rejectReason" type="text" placeholder="Rejection reason (required)" size="34" />
+            <button class="btn-reject" onclick="rejectIncident('${esc(rec.id)}')">Reject</button>
+          </div>
+        `;
+      } else if (rec.status === 'approved') {
+        controlsHtml = `
+          <div class="banner banner-ok">
+            Approved by <strong>${esc(rec.approved_by)}</strong> • expires at <span class="mono">${esc(rec.expires_at)}</span> (single-use)
+          </div>
+          <div class="row">
+            <button class="btn-execute" onclick="executeIncident('${esc(rec.id)}')">Execute Approved Action</button>
+            <input id="rejectReason" type="text" placeholder="Rejection reason (required)" size="34" />
+            <button class="btn-reject" onclick="rejectIncident('${esc(rec.id)}')">Reject</button>
+          </div>
+        `;
+      } else if (rec.status === 'rejected') {
+        controlsHtml = `<div class="banner banner-escalate">Rejected by <strong>${esc(rec.rejected_by)}</strong>: ${esc(rec.rejection_reason)}</div>`;
+      }
+
+      let execHtml = '';
+      if (rec.status === 'executing' || rec.status === 'verifying') {
+        execHtml = `<div class="banner banner-review"><strong>Live status: ${esc(rec.status.toUpperCase())}</strong> — polling every 2s...</div>`;
+      }
+      if (rec.execution_result) {
+        const er = rec.execution_result;
+        execHtml += `
+          <div class="action-box">
+            <strong>Execution Result ${er.dry_run ? '(DRY-RUN)' : '(LIVE)'}:</strong>
+            <span class="pill ${er.success ? 'status-recovered' : 'status-failed'}">${er.success ? 'SUCCESS' : 'FAILED'}</span>
+            <div style="margin-top:6px;">${esc(er.message)}</div>
+            <div class="muted mono" style="margin-top:4px;">${esc(JSON.stringify(er.details))}</div>
+          </div>
+        `;
+      }
+      if (rec.verification_result) {
+        const vr = rec.verification_result;
+        const obs = vr.observed || {};
+        const base = vr.baseline || {};
+        const bannerCls = vr.outcome === 'recovered' ? 'banner-ok' : 'banner-escalate';
+        execHtml += `
+          <div class="banner ${bannerCls}">
+            <strong>Verification Outcome: ${esc(vr.outcome.toUpperCase())}</strong>
+            ${vr.escalate_to_human ? ' — <strong>ESCALATED TO HUMAN (no auto-retry)</strong>' : ''}
+            <ul>${(vr.reasons || []).map(r => `<li>${esc(r)}</li>`).join('')}</ul>
+            <div class="mono">
+              Target (${esc(vr.service)}): steady_err=${Number(obs.steady_error_rate || 0).toFixed(4)} (base ${Number(base.error_rate || 0).toFixed(4)}),
+              steady_p95=${Number(obs.steady_p95_latency_s || 0).toFixed(3)}s (base ${Number(base.p95_latency_s || 0).toFixed(3)}s),
+              restarts_delta=${obs.restarts_delta || 0},
+              mem_slope=${Number(obs.memory_slope_mib_per_min || 0).toFixed(2)} MiB/min
+            </div>
+          </div>
+        `;
+      }
+      if (rec.background_error) {
+        execHtml += `<div class="banner banner-escalate">Execution Error: ${esc(rec.background_error)}</div>`;
+      }
+
+      document.getElementById('incidentDetail').innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <div class="mono">${esc(rec.id)}</div>
+          <span class="pill status-${esc(rec.status)}">${esc(rec.status)}</span>
+        </div>
+        <p style="margin:10px 0;">${esc(d.summary)}</p>
+        <div class="kv-grid">
+          <div class="kv"><div class="label">Affected Service</div><div class="val">${esc(d.affected_service)}</div></div>
+          <div class="kv"><div class="label">Root Cause Category</div><div class="val">${esc(d.root_cause_category)}</div></div>
+          <div class="kv"><div class="label">Confidence</div><div class="val">${Number(d.confidence).toFixed(3)}</div></div>
+          <div class="kv"><div class="label">Rule Evidence Score</div><div class="val">${ruleScore}</div></div>
+        </div>
+        <h3>Evidence</h3>
+        <ul class="evidence-list">${evidenceHtml}</ul>
+        ${actionHtml}
+        ${controlsHtml}
+        ${execHtml}
+      `;
+    }
+
+    async function approveIncident(id, actionHash) {
+      try {
+        const rec = await apiFetch(`/api/incidents/${encodeURIComponent(id)}/approve`, {
+          method: 'POST',
+          body: JSON.stringify({ human_name: operatorName(), expected_action_hash: actionHash })
+        });
+        showToast(`Approved ${id}`);
+        renderIncidentDetail(rec);
+        await refreshAll();
+      } catch (e) { showToast(e.message, true); }
+    }
+
+    async function rejectIncident(id) {
+      try {
+        const reason = (document.getElementById('rejectReason')?.value || '').trim();
+        if (!reason) throw new Error('Rejection reason is required.');
+        const rec = await apiFetch(`/api/incidents/${encodeURIComponent(id)}/reject`, {
+          method: 'POST',
+          body: JSON.stringify({ human_name: operatorName(), reason })
+        });
+        showToast(`Rejected ${id}`);
+        renderIncidentDetail(rec);
+        await refreshAll();
+      } catch (e) { showToast(e.message, true); }
+    }
+
+    async function executeIncident(id) {
+      try {
+        const res = await apiFetch(`/api/incidents/${encodeURIComponent(id)}/execute`, {
+          method: 'POST',
+          body: JSON.stringify({ human_name: operatorName(), async_mode: true })
+        });
+        showToast(res.started ? `Execution started for ${id}...` : `Executed ${id} (${res.status})`);
+        await refreshSelected();
+        await refreshAll();
+      } catch (e) { showToast(e.message, true); }
+    }
+
+    async function toggleDryRun() {
+      try {
+        const nextVal = !currentStatus.dry_run;
+        let confirmOff = false;
+        if (!nextVal) {
+          confirmOff = window.confirm('Switch DRY-RUN OFF? Approved actions will run real Docker Compose commands against agentic-sre containers.');
+          if (!confirmOff) return;
+        }
+        await apiFetch('/api/settings/dry-run', {
+          method: 'POST',
+          body: JSON.stringify({ enabled: nextVal, human_name: operatorName(), confirm: confirmOff })
+        });
+        showToast(`Dry-run is now ${nextVal ? 'ON' : 'OFF (LIVE)'}`);
+        await refreshAll();
+      } catch (e) { showToast(e.message, true); }
+    }
+
+    async function toggleKillSwitch() {
+      try {
+        const nextVal = !currentStatus.kill_switch.enabled;
+        const reason = nextVal ? (window.prompt('Reason for enabling kill switch:', 'Operator emergency stop') || 'Operator stop') : 'Cleared in UI';
+        await apiFetch('/api/settings/kill-switch', {
+          method: 'POST',
+          body: JSON.stringify({ enabled: nextVal, human_name: operatorName(), reason })
+        });
+        showToast(`Kill switch is now ${nextVal ? 'ON' : 'OFF'}`);
+        await refreshAll();
+      } catch (e) { showToast(e.message, true); }
+    }
+
+    async function loadAudit() {
+      const entries = await apiFetch('/api/audit?limit=100');
+      const tbody = document.getElementById('auditBody');
+      tbody.innerHTML = entries.slice().reverse().map(e => `
+        <tr>
+          <td class="mono">${e.seq}</td>
+          <td class="mono">${esc(e.timestamp)}</td>
+          <td>${esc(e.event_type)}</td>
+          <td class="mono">${esc(e.actor)}</td>
+          <td class="mono">${esc(e.incident_id || '-')}</td>
+          <td class="mono">${e.action_hash ? esc(e.action_hash.slice(0, 12) + '...') : '-'}</td>
+          <td class="mono">${esc(e.entry_hash.slice(0, 12) + '...')}</td>
+        </tr>
+      `).join('');
+    }
+
+    async function verifyAuditChain() {
+      try {
+        const res = await apiFetch('/api/audit/verify');
+        const el = document.getElementById('chainStatus');
+        el.textContent = res.messages.join(' ');
+        el.style.color = res.valid ? '#4ade80' : '#f87171';
+      } catch (e) { showToast(e.message, true); }
+    }
+
+    async function refreshAll() {
+      await loadStatus();
+      await loadIncidents();
+      await refreshSelected();
+      await loadAudit();
+    }
+
+    refreshAll();
+  </script>
+</body>
+</html>

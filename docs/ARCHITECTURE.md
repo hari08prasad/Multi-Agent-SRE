@@ -77,3 +77,28 @@ flowchart TD
    - **Pre-validation audit**: Counts any disallowed action, unknown service, or non-existent `finding_id` emitted by the raw model output before Pydantic rejects them.
    - **Schema & domain checks**: Validates `LLMDiagnosisOutput`, verifies all `evidence_finding_ids` exist, enforces `ActionType` and `Service` allowlists, and forces `needs_human_review=True` + `proposed_action=None` when confidence `< 0.6` or category is `unknown`.
    - **Independent cross-check**: Computes `rule_evidence_score` after LLM completion and stores it alongside `Diagnosis.confidence` for comparison.
+
+## Phase 4 Approval, Safe Execution & Verification Flow
+
+```mermaid
+flowchart TD
+    SNAP["scripts/live_snapshot.py (Interim 3m read-only capture)"] -->|"FakeBackend + agentic_sre"| DIAG["Diagnosis JSON"]
+    DIAG -->|"POST /api/incidents (X-Session-Token)"| API["FastAPI Approval Service (127.0.0.1:8050)"]
+    UI["Single-Page HTML/JS UI"] <-->|"Inspect evidence, Approve/Reject, Dry-Run, Kill Switch"| API
+    API -->|"Hash-bound single-use approval + guards"| EXEC["Executor (DockerComposeRunner, shell=False)"]
+    EXEC -->|"Restart / Base-compose Rollback / Scale"| SHOP["agentic-sre Containers ONLY"]
+    EXEC -->|"Post-action window (default 90s)"| VER["Verifier (Target + Callers /health & /metrics)"]
+    VER -->|"recovered / not_recovered / inconclusive"| API
+    API -->|"Append-only SHA-256 chain"| AUDIT["approval_service/data/audit.jsonl"]
+    VER -->|"not_recovered / inconclusive"| ESC["Escalate to Human (No Auto-Retry)"]
+```
+
+### Phase 4 Trust Boundaries & Scaling Limits
+1. **Package & Data Isolation**: `agentic_sre/` remains read-only and never imports `approval_service/`. `approval_service/` never imports `faultinjector` and never reads `ground_truth/`.
+2. **Network & Session Boundary**: `approval_service/app.py` refuses any bind host other than `127.0.0.1` / `localhost`, and every state-changing endpoint requires `X-Session-Token`.
+3. **Container & Command Boundary**: `DockerComposeRunner` builds `shell=False` argument lists solely from validated `ActionType` and `ACTIONABLE_SERVICES` (`frontend`, `checkout`, `inventory`, `payments`, excluding `loadgen` and `postgres`), verifies the `com.docker.compose.project=agentic-sre` label before touching any container, and enforces timeouts on every subprocess call.
+4. **Rollback vs. Scaling Reality**:
+   - `rollback_deployment` recreates only the single target service from the base `docker-compose.yml` (no override file), restoring `v1.0.0` and clean environment config.
+   - `scale_service` passes `--scale <svc>=<replicas>` up to `MAX_SCALE_REPLICAS=3`. In the current base `docker-compose.yml`, all 4 HTTP services bind fixed host ports (`8000`–`8003`) and `container_name`s, so real multi-replica scaling fails with port/name conflicts unless host ports/container names are removed behind a load balancer; furthermore, scaling cannot fix code bugs, memory leaks, or bad configs.
+   - `clear_cache` cleanly returns `"not supported"` because the demo shop services have no external/clearable cache endpoint.
+5. **Interim Live Snapshot Limits**: `scripts/live_snapshot.py` reuses `scripts/capture_case.py` read-only functions to capture ~3 minutes of the current stack. Because the detector uses the opening buckets as baseline, a fault that started *before* the snapshot (especially `traffic_spike`) is harder to detect and lacks pre-snapshot change events; Phase 5 replaces this with live Prometheus + Loki queries.
