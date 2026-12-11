@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import Enum
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -203,6 +203,21 @@ class ProposedAction(BaseModel):
     rationale: str = Field(..., min_length=1)
 
 
+class LLMDiagnosisOutput(BaseModel):
+    """Compact structured JSON schema returned by the LLM coordinator (free text last)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    root_cause_category: RootCauseCategory
+    affected_service: Service
+    proposed_action: ActionType | None = Field(...)
+    target_service: Service | None = Field(...)
+    confidence: float = Field(..., ge=0.0, le=1.0)
+    evidence_finding_ids: list[str] = Field(...)
+    alternatives: list[Annotated[str, Field(max_length=80)]] = Field(..., max_length=3)
+    short_rationale: str = Field(..., min_length=1, max_length=200)
+
+
 class Diagnosis(BaseModel):
     """Final investigation output produced by the coordinator."""
 
@@ -213,6 +228,7 @@ class Diagnosis(BaseModel):
     root_cause_category: RootCauseCategory
     summary: str = Field(..., min_length=1)
     confidence: float = Field(..., ge=0.0, le=1.0)
+    rule_evidence_score: float | None = Field(default=None, ge=0.0, le=1.0)
     evidence: list[EvidenceItem] = Field(default_factory=list)
     proposed_action: ProposedAction | None = None
     needs_human_review: bool = False

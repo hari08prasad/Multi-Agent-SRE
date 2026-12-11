@@ -10,4 +10,5 @@ pythonpath = ["."]
 addopts = "-v --tb=short"
 markers = [
     "docker: optional integration tests requiring running Docker Desktop containers",
+    "llm: optional integration tests requiring a running local Ollama server",
 ]

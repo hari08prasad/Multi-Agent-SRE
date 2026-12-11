@@ -62,9 +62,18 @@ flowchart TD
     DET -->|"Incident opened"| MA["metrics_agent (parallel)"]
     DET -->|"Incident opened"| LA["logs_agent (parallel)"]
     DET -->|"Incident opened"| CA["changes_agent (parallel)"]
-    MA & LA & CA -->|"Findings merged via operator.add"| COORD["coordinator (Score + LLM complete_json)"]
-    COORD --> VAL["validate (Pydantic + finding_id + target_service)"]
+    MA & LA & CA -->|"Compact findings (no pre-computed scores)"| COORD["coordinator (Ollama JSON-schema / Mock)"]
+    COORD --> AUDIT["Pre-validation audit (count disallowed actions/services/IDs)"]
+    AUDIT --> VAL["validate (LLMDiagnosisOutput + finding_id + allowlist + rule cross-check)"]
     VAL -->|"Valid"| DONE2(("End: Diagnosis"))
-    VAL -->|"Invalid (retry 1)"| COORD
+    VAL -->|"Network/Timeout/JSON/Schema/Validation error (retry 1)"| COORD
     VAL -->|"Invalid after retry"| FB["Safe Fallback (needs_human_review=true, action=None)"] --> DONE2
 ```
+
+### Phase 3E LLM Data Flow & Validation Layers
+1. **Evidence-Only Prompting (`multi` vs. `single`)**: In `multi` mode, the coordinator formats compact specialist findings (`id`, `source`, `service`, `signal`, short text, key numbers), trigger signals/suspects, and neutral category definitions without passing pre-computed hypothesis scores. In `single` mode, `single_gather` builds raw size-capped per-service metrics tables, top 5 distinct log lines per service, and raw changes under the same `num_ctx` token budget without specialist findings or the 3D confidence penalty.
+2. **Structured Output Transport**: `OllamaLLMClient` calls local `POST /api/chat` (`stream: false`, `format: LLMDiagnosisOutput.model_json_schema()`, `temperature: 0`, `seed` incremented on retry, `num_ctx: 4096`, `num_predict: 400`) and writes every attempt's raw response and timing/token telemetry to `evaluation/results/raw/<run_id>.jsonl`.
+3. **Layered Validation**:
+   - **Pre-validation audit**: Counts any disallowed action, unknown service, or non-existent `finding_id` emitted by the raw model output before Pydantic rejects them.
+   - **Schema & domain checks**: Validates `LLMDiagnosisOutput`, verifies all `evidence_finding_ids` exist, enforces `ActionType` and `Service` allowlists, and forces `needs_human_review=True` + `proposed_action=None` when confidence `< 0.6` or category is `unknown`.
+   - **Independent cross-check**: Computes `rule_evidence_score` after LLM completion and stores it alongside `Diagnosis.confidence` for comparison.
