@@ -172,10 +172,43 @@ Ensure the Docker Compose shop stack is running (`docker compose up -d --build`)
 
 > **Note on log sampling:** `scripts/capture_case.py` keeps **all** `WARNING`, `ERROR`, and `CRITICAL` log lines and samples `INFO` lines to at most 2 per service per 15-second bucket so bursty scenarios (such as `traffic_spike`) stay compact.
 
-## 10. Prompt Freeze & Reproducibility Protocol (Phase 3E Design Note)
+## 10. Running Local Ollama & Phase 3E Evaluation (Windows PowerShell)
+Start the local Ollama server (with Docker Desktop stopped during timed runs) and pull the local models:
+```powershell
+# Start Ollama server in a separate terminal
+& "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe" serve
+
+# Pull models (one-time)
+& "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe" pull qwen2.5:3b
+& "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe" pull qwen2.5:7b
+
+# Check GPU placement (100% GPU vs CPU/GPU split)
+& "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe" ps
+```
+
+Run the frozen Phase 3E evaluation suites and generate the report:
+```powershell
+# Real cases (multi + single, 1 rep + 2 extra reps on 10 fixed cases)
+.\.venv\Scripts\python.exe evaluation/run_phase3e.py --suite real --models qwen2.5:3b qwen2.5:7b --modes multi single --repeats-cases 10 --resume
+
+# Synthetic held-out and DEV cases
+.\.venv\Scripts\python.exe evaluation/run_phase3e.py --suite synthetic_held_out --models qwen2.5:3b qwen2.5:7b --modes multi single --repeats-cases 0 --resume
+.\.venv\Scripts\python.exe evaluation/run_phase3e.py --suite dev --models qwen2.5:3b qwen2.5:7b --modes multi single --repeats-cases 0 --resume
+
+# 5x prompt-injection test on copied real standard and decoy cases
+.\.venv\Scripts\python.exe evaluation/run_phase3e.py --suite injection --models qwen2.5:3b qwen2.5:7b
+
+# Generate Markdown report from CSV and logs
+.\.venv\Scripts\python.exe evaluation/generate_phase3e_report.py
+
+# Run offline tests without Docker or Ollama
+.\.venv\Scripts\python.exe -m pytest -m "not docker and not llm"
+```
+
+### Prompt Freeze & Reproducibility Protocol
 - **DEV-only tuning**: Prompts in `agentic_sre/llm/prompts/` may be tuned only against synthetic DEV and `real_dev` (max 6 versions per mode, tracked in `PROMPT_LOG.md`).
-- **Held-out freeze guard**: The upcoming Phase 3E evaluation script must refuse to run `held_out` or `real_held_out` sets unless the git working tree is clean (`git status --porcelain` is empty) and all prompt files are committed.
-- **Result provenance**: Every evaluation results file must record the git commit hash, Ollama model name, `seed`, `num_ctx`, and SHA-256 hashes of every prompt file (`agentic_sre/llm/prompts/`). Raw LLM responses are logged to `evaluation/results/raw/<run_id>.jsonl` (git-ignored).
+- **Held-out freeze guard**: `evaluation/run_phase3e.py` refuses to run `real`, `synthetic_held_out`, or `injection` suites unless code and prompt files are clean and committed in git.
+- **Result provenance**: `evaluation/results/phase3e_results.csv` records commit hash, model, `seed`, `num_ctx`, and SHA-256 prompt hashes for every row; raw responses go to `evaluation/results/raw/<run_id>.jsonl` (git-ignored).
 
 ## 11. General Troubleshooting
 If a service fails to start in baseline mode:
