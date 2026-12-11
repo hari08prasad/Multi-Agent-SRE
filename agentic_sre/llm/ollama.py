@@ -76,6 +76,7 @@ class OllamaLLMClient:
         seed: int | None = None,
         num_ctx: int = 4096,
         num_predict: int | None = None,
+        repeat_penalty: float | None = None,
     ) -> None:
         self.base_url = (base_url or os.getenv("OLLAMA_URL", "http://localhost:11434")).rstrip("/")
         self.model = model or os.getenv("OLLAMA_MODEL", "qwen2.5:7b")
@@ -97,6 +98,17 @@ class OllamaLLMClient:
             else int(os.getenv("OLLAMA_NUM_PREDICT", "400"))
         )
         self.num_predict = int(raw_predict)
+        raw_penalty = (
+            repeat_penalty
+            if repeat_penalty is not None
+            else (
+                float(os.getenv("OLLAMA_REPEAT_PENALTY"))
+                if os.getenv("OLLAMA_REPEAT_PENALTY")
+                else None
+            )
+        )
+        self.repeat_penalty = raw_penalty
+        self.next_seed_offset: int = 0
 
         self.last_call: LLMCallRecord | None = None
         self.last_warmup: LLMCallRecord | None = None
@@ -215,17 +227,23 @@ class OllamaLLMClient:
         schema: type[BaseModel],
     ) -> dict[str, Any]:
         """Request structured JSON matching `schema` from the local Ollama server."""
+        effective_seed = self.seed + self.next_seed_offset
+        self.next_seed_offset = 0
+        options: dict[str, Any] = {
+            "temperature": 0,
+            "seed": effective_seed,
+            "num_ctx": self.num_ctx,
+            "num_predict": self.num_predict,
+        }
+        if self.repeat_penalty is not None:
+            options["repeat_penalty"] = self.repeat_penalty
+
         payload = {
             "model": self.model,
             "stream": False,
             "format": schema.model_json_schema(),
             "keep_alive": self.keep_alive,
-            "options": {
-                "temperature": 0,
-                "seed": self.seed,
-                "num_ctx": self.num_ctx,
-                "num_predict": self.num_predict,
-            },
+            "options": options,
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": prompt},
@@ -235,6 +253,34 @@ class OllamaLLMClient:
         body, latency_ms = self._post_chat(payload)
         metrics = _extract_ollama_metrics(body)
         content = str(body.get("message", {}).get("content", ""))
+
+        prompt_tokens = metrics.get("prompt_tokens")
+        if prompt_tokens is not None and (prompt_tokens + self.num_predict) > self.num_ctx:
+            rec = self._record(
+                LLMCallRecord(
+                    provider="ollama",
+                    model=self.model,
+                    raw_text=content,
+                    parse_result="context_overflow",
+                    error_detail=(
+                        f"prompt_eval_count ({prompt_tokens}) + num_predict ({self.num_predict}) "
+                        f"> num_ctx ({self.num_ctx})"
+                    ),
+                    latency_ms=latency_ms,
+                    **metrics,
+                )
+            )
+            logger.warning(
+                "Ollama context budget exceeded: %s + %s > %s",
+                prompt_tokens,
+                self.num_predict,
+                self.num_ctx,
+            )
+            raise LLMCallError(
+                "context_overflow",
+                f"prompt_eval_count ({prompt_tokens}) + num_predict ({self.num_predict}) > num_ctx ({self.num_ctx})",
+                record=rec,
+            )
 
         if metrics["done_reason"] == "length":
             rec = self._record(

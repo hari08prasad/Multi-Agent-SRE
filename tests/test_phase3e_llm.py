@@ -17,6 +17,7 @@ from agentic_sre.agents.metrics_agent import analyze_metrics
 from agentic_sre.cli import main as cli_main
 from agentic_sre.config import CASES_DIR, PROMPTS_DIR
 from agentic_sre.graph import run_investigation
+from agentic_sre.llm.mock import get_playbook_action
 from agentic_sre.llm.ollama import OllamaLLMClient
 from agentic_sre.models import (
     ActionType,
@@ -398,6 +399,18 @@ def test_schema_allows_null_action_and_warmup_records_load_duration(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     schema = LLMDiagnosisOutput.model_json_schema()
+    assert list(schema["properties"].keys()) == [
+        "root_cause_category",
+        "affected_service",
+        "proposed_action",
+        "target_service",
+        "confidence",
+        "evidence_finding_ids",
+        "alternatives",
+        "short_rationale",
+    ]
+    assert schema["properties"]["short_rationale"]["maxLength"] == 200
+    assert schema["properties"]["alternatives"]["maxItems"] == 3
     assert set(schema["required"]) == {
         "root_cause_category",
         "affected_service",
@@ -435,6 +448,142 @@ def test_schema_allows_null_action_and_warmup_records_load_duration(
     assert warm.parse_result == "warmup"
     assert warm.load_duration_ms == 1500.0
     assert client.call_history == []
+
+
+def test_retry_changes_seed_and_adds_repair_note_and_context_guard(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    backend = FakeBackend(CASES_DIR / "case_a1")
+    start, end = backend.get_time_range()
+    inc = detect_incident(backend, start, end, case_id="case_a1")
+    assert inc is not None
+    valid_id = analyze_metrics(backend, inc, start, end)[0].id
+
+    seen_requests: list[dict[str, Any]] = []
+
+    def _fake_post(url: str, json: dict[str, Any], timeout: float) -> Any:
+        del url, timeout
+        seen_requests.append(json)
+        if len(seen_requests) == 1:
+            return _make_ollama_response('{"root_cause_category": "bad_deploy"', done_reason="length")
+        return _make_ollama_response(json_module_dumps(_valid_llm_payload([valid_id])))
+
+    import json as json_mod
+
+    json_module_dumps = json_mod.dumps
+    monkeypatch.setattr("agentic_sre.llm.ollama.httpx.post", _fake_post)
+
+    client = OllamaLLMClient(model="qwen2.5:3b", seed=42, num_ctx=4096, num_predict=400)
+    state = run_investigation(
+        backend=backend,
+        case_id="case_a1",
+        llm_client=client,
+        traces_dir=None,
+        raw_log_dir=tmp_path,
+        run_id="retry_diff",
+    )
+    assert len(seen_requests) == 2
+    assert seen_requests[0]["options"]["seed"] == 42
+    assert seen_requests[1]["options"]["seed"] == 43
+    assert "retry_note" not in seen_requests[0]["messages"][1]["content"]
+    assert "truncated" in seen_requests[1]["messages"][1]["content"]
+    assert state["diagnosis"].proposed_action is not None
+
+    # Context overflow (> num_ctx) fails cleanly with context_overflow and falls back.
+    monkeypatch.setattr(
+        "agentic_sre.llm.ollama.httpx.post",
+        lambda *args, **kwargs: _make_ollama_response(
+            json_module_dumps(_valid_llm_payload([valid_id])),
+            prompt_tokens=3900,
+            output_tokens=20,
+        ),
+    )
+    overflow_state = run_investigation(
+        backend=backend,
+        case_id="case_a1",
+        llm_client=OllamaLLMClient(model="qwen2.5:3b", num_ctx=4096, num_predict=400),
+        traces_dir=None,
+        raw_log_dir=tmp_path,
+        run_id="overflow",
+    )
+    assert overflow_state["diagnosis"].needs_human_review is True
+    assert overflow_state["fallback_used"] is True
+    assert overflow_state["llm_attempts"][0]["parse_result"] == "context_overflow"
+
+
+def test_single_mode_raw_tables_and_raw_vs_escalated_outcome(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    backend = FakeBackend(CASES_DIR / "case_a4")
+    seen_prompts: list[dict[str, Any]] = []
+
+    def _fake_post(url: str, json: dict[str, Any], timeout: float) -> Any:
+        del url, timeout
+        user_payload = json_mod.loads(json["messages"][1]["content"])
+        seen_prompts.append(user_payload)
+        # Return valid low-confidence action to verify raw_llm_outcome vs escalated outcome.
+        reply = {
+            "root_cause_category": "db_connection_pool",
+            "affected_service": "checkout",
+            "proposed_action": "scale_service",
+            "target_service": "checkout",
+            "confidence": 0.45,
+            "evidence_finding_ids": ["f_single_checkout"],
+            "alternatives": [],
+            "short_rationale": "Checkout errors elevated but uncertain.",
+        }
+        return _make_ollama_response(json_mod.dumps(reply))
+
+    import json as json_mod
+
+    monkeypatch.setattr("agentic_sre.llm.ollama.httpx.post", _fake_post)
+    client = OllamaLLMClient(model="qwen2.5:3b")
+    state = run_investigation(
+        backend=backend,
+        case_id="case_a4",
+        mode="single",
+        llm_client=client,
+        traces_dir=None,
+        raw_log_dir=tmp_path,
+        run_id="single_raw",
+    )
+
+    assert len(seen_prompts) == 1
+    p = seen_prompts[0]
+    assert "service_metrics_table" in p
+    assert "service_logs_table" in p
+    assert "recent_changes" in p
+    assert "findings" not in p
+    assert len(p["service_metrics_table"]) == len(list(Service))
+
+    # Raw LLM outcome kept its proposed action and 0.45 confidence before <0.6 escalation.
+    raw_out = state["raw_llm_outcome"]
+    assert raw_out is not None
+    assert raw_out["proposed_action"] == "scale_service"
+    assert raw_out["needs_human_review"] is False
+
+    # Post-escalation Diagnosis enforces human review and clears proposed_action.
+    diag = state["diagnosis"]
+    assert diag.needs_human_review is True
+    assert diag.proposed_action is None
+    assert state["fallback_used"] is False
+    assert get_playbook_action(diag.root_cause_category) == ActionType.ROLLBACK_DEPLOYMENT
+
+
+def test_freeze_guard_refuses_dirty_git_tree(monkeypatch: pytest.MonkeyPatch) -> None:
+    from evaluation.run_phase3e import check_freeze_guard
+
+    monkeypatch.setattr(
+        "evaluation.run_phase3e._git_output",
+        lambda args: "abc1234" if args[0] == "rev-parse" else " M agentic_sre/llm/prompts/multi_system.txt",
+    )
+    with pytest.raises(RuntimeError, match="Freeze guard refused"):
+        check_freeze_guard(require_clean=True)
+
+    # DEV mode with require_clean=False returns the commit hash cleanly.
+    assert check_freeze_guard(require_clean=False) == "abc1234"
 
 
 @pytest.mark.llm

@@ -8,4 +8,4 @@ Rules:
 4. Cite ONLY exact finding_id values present in the findings list inside evidence_finding_ids. Never invent finding IDs.
 5. Choose ONLY from the allowed_categories, allowed_actions, and allowed_services lists provided.
 6. If evidence is weak, single-source, or conflicting, set proposed_action to null, target_service to null, confidence below 0.6, and explain the uncertainty in short_rationale so a human reviews it.
-7. Output ONLY a single JSON object matching the required schema.
+7. Output ONLY a single JSON object matching the required schema. Keep alternatives to at most 3 short strings and short_rationale to at most 25 words.

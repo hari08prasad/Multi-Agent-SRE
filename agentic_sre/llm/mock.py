@@ -352,6 +352,16 @@ def compute_confidence(best: dict[str, Any], ranked: list[dict[str, Any]]) -> fl
     return round(max(0.05, min(0.95, conf)), 3)
 
 
+def get_playbook_action(category: RootCauseCategory | str) -> ActionType | None:
+    """Return the code-level playbook action for a root cause category, if defined."""
+    try:
+        cat = category if isinstance(category, RootCauseCategory) else RootCauseCategory(str(category))
+    except ValueError:
+        return None
+    entry = ACTION_PLAYBOOK.get(cat)
+    return entry[0] if entry is not None else None
+
+
 def compute_rule_evidence_score(
     incident: dict[str, Any] | BaseModel,
     findings: list[dict[str, Any] | BaseModel],
@@ -380,6 +390,84 @@ def _normalize_compact_findings(findings: list[dict[str, Any]]) -> list[dict[str
     return normalized
 
 
+def _findings_from_single_tables(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """Reconstruct minimal finding dicts inside MockLLMClient for single-mode baseline tests."""
+    reconstructed: list[dict[str, Any]] = []
+    logs_by_svc = {
+        str(row.get("service", "")): row for row in payload.get("service_logs_table", [])
+    }
+    for row in payload.get("service_metrics_table", []):
+        svc = str(row.get("service", ""))
+        fid = str(row.get("finding_id", f"f_single_{svc}"))
+        err_rate = float(row.get("error_rate", 0.0))
+        peak_lat = float(row.get("peak_p95_seconds", 0.0))
+        restarts = int(row.get("restarts", 0))
+        log_row = logs_by_svc.get(svc, {})
+        log_lines = [str(item.get("message", "")) for item in log_row.get("top_logs", [])]
+        detail = (
+            f"Raw snapshot for {svc}: err_rate={err_rate:.2f}, peak_p95={peak_lat:.2f}s, "
+            f"restarts={restarts}; logs={log_lines}"
+        )
+        if restarts >= 1:
+            reconstructed.append(
+                {
+                    "id": fid,
+                    "source_agent": "single_agent",
+                    "service": svc,
+                    "signal": "restart_count",
+                    "detail": detail,
+                    "values": {"restart_count": restarts},
+                }
+            )
+        if peak_lat >= 1.0:
+            reconstructed.append(
+                {
+                    "id": fid,
+                    "source_agent": "single_agent",
+                    "service": svc,
+                    "signal": "p95_latency",
+                    "detail": detail,
+                    "values": {"peak_p95_seconds": peak_lat},
+                }
+            )
+        if err_rate >= 0.05:
+            reconstructed.append(
+                {
+                    "id": fid,
+                    "source_agent": "single_agent",
+                    "service": svc,
+                    "signal": "error_rate",
+                    "detail": detail,
+                    "values": {"error_rate": err_rate},
+                }
+            )
+        if restarts == 0 and peak_lat < 1.0 and err_rate < 0.05:
+            reconstructed.append(
+                {
+                    "id": fid,
+                    "source_agent": "single_agent",
+                    "service": svc,
+                    "signal": "raw_telemetry",
+                    "detail": detail,
+                    "values": {"error_rate": err_rate, "peak_p95_seconds": peak_lat},
+                }
+            )
+    for ch in payload.get("recent_changes", []):
+        svc = str(ch.get("service", ""))
+        ctype = str(ch.get("change_type", ""))
+        reconstructed.append(
+            {
+                "id": str(ch.get("finding_id", "")),
+                "source_agent": "changes_agent",
+                "service": svc,
+                "signal": f"change_{ctype}",
+                "detail": f"Change on {svc}: {ch.get('summary', '')}",
+                "values": {"change_type": ctype, "summary": ch.get("summary", "")},
+            }
+        )
+    return reconstructed
+
+
 class MockLLMClient:
     """Deterministic pattern-scoring reasoner that emits strict Diagnosis or LLMDiagnosisOutput JSON."""
 
@@ -398,8 +486,11 @@ class MockLLMClient:
         t0 = time.perf_counter()
         payload = json.loads(prompt)
         incident: dict[str, Any] = payload["incident"]
-        raw_findings: list[dict[str, Any]] = payload.get("findings", [])
-        findings = _normalize_compact_findings(raw_findings)
+        if "service_metrics_table" in payload and "findings" not in payload:
+            findings = _findings_from_single_tables(payload)
+        else:
+            raw_findings: list[dict[str, Any]] = payload.get("findings", [])
+            findings = _normalize_compact_findings(raw_findings)
         low_conf_threshold = float(payload.get("low_confidence_threshold", 0.6))
         diagnosed_at = payload.get("diagnosed_at") or incident["detected_at"]
 

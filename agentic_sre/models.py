@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import Enum
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -204,7 +204,7 @@ class ProposedAction(BaseModel):
 
 
 class LLMDiagnosisOutput(BaseModel):
-    """Compact structured JSON schema returned by the LLM coordinator."""
+    """Compact structured JSON schema returned by the LLM coordinator (free text last)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -214,8 +214,8 @@ class LLMDiagnosisOutput(BaseModel):
     target_service: Service | None = Field(...)
     confidence: float = Field(..., ge=0.0, le=1.0)
     evidence_finding_ids: list[str] = Field(...)
-    short_rationale: str = Field(..., min_length=1)
-    alternatives: list[str] = Field(...)
+    alternatives: list[Annotated[str, Field(max_length=80)]] = Field(..., max_length=3)
+    short_rationale: str = Field(..., min_length=1, max_length=200)
 
 
 class Diagnosis(BaseModel):

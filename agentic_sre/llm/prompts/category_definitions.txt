@@ -1,0 +1,9 @@
+{
+  "resource_memory": "Memory consumption grows steadily toward or hits container limits, often leading to process restarts.",
+  "db_connection_pool": "Requests fail or wait because database connections are unavailable.",
+  "bad_deploy": "A newly rolled-out application version introduces elevated HTTP 5xx failures without primary latency or memory growth.",
+  "config_error": "Invalid or missing startup settings prevent a service from starting or operating, causing restarts or zero traffic.",
+  "dependency_latency": "A service or downstream dependency responds slowly with high p95 latency and few or no internal 5xx errors.",
+  "traffic_overload": "Incoming request volume surges sharply above normal baseline across ingress.",
+  "unknown": "Evidence is insufficient, weak, or conflicting across signals to assign a specific category."
+}

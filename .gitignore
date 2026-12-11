@@ -18,6 +18,7 @@ agentic_sre/data/audit.jsonl
 agentic_sre/data/traces/
 evaluation/results/*.png
 evaluation/results/raw/
+evaluation/results/phase3e_gpu_log.jsonl
 !evaluation/results/.gitkeep
 faultinjector/.active_fault.json
 faultinjector/.compose.override.yml
