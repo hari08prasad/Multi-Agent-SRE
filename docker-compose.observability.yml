@@ -1,0 +1,164 @@
+name: agentic-sre
+
+networks:
+  docker_proxy_internal:
+    internal: true
+
+services:
+  docker-socket-proxy:
+    image: tecnativa/docker-socket-proxy:0.3.0
+    container_name: obs-docker-socket-proxy
+    environment:
+      # Read-only container/network discovery, inspect, logs, stats, and events only.
+      # Note: Promtail docker_sd queries GET /networks for network labels; POST=0 blocks writes.
+      CONTAINERS: "1"
+      EVENTS: "1"
+      NETWORKS: "1"
+      PING: "1"
+      INFO: "1"
+      # Explicitly disable all mutations and non-container Docker API surfaces.
+      POST: "0"
+      EXEC: "0"
+      VOLUMES: "0"
+      IMAGES: "0"
+      BUILD: "0"
+      COMMIT: "0"
+      CONFIGS: "0"
+      DISTRIBUTION: "0"
+      NODES: "0"
+      PLUGINS: "0"
+      SECRETS: "0"
+      SERVICES: "0"
+      SESSION: "0"
+      SWARM: "0"
+      SYSTEM: "0"
+      TASKS: "0"
+      AUTH: "0"
+      ALLOW_START: "0"
+      ALLOW_STOP: "0"
+      ALLOW_RESTARTS: "0"
+    volumes:
+      # Only this proxy mounts docker.sock; no host ports are exposed.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - docker_proxy_internal
+    mem_limit: 64m
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    container_name: obs-prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=2d"
+      - "--web.enable-lifecycle"
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/data/prometheus:/prometheus
+    networks:
+      - default
+    mem_limit: 384m
+    restart: unless-stopped
+
+  loki:
+    image: grafana/loki:3.1.1
+    container_name: obs-loki
+    command:
+      - "-config.file=/etc/loki/loki-config.yml"
+    ports:
+      - "127.0.0.1:3100:3100"
+    volumes:
+      - ./observability/loki/loki-config.yml:/etc/loki/loki-config.yml:ro
+      - ./observability/data/loki:/loki
+    networks:
+      - default
+    mem_limit: 384m
+    restart: unless-stopped
+
+  promtail:
+    image: grafana/promtail:3.1.1
+    container_name: obs-promtail
+    command:
+      - "-config.file=/etc/promtail/promtail-config.yml"
+    ports:
+      - "127.0.0.1:9080:9080"
+    volumes:
+      - ./observability/promtail/promtail-config.yml:/etc/promtail/promtail-config.yml:ro
+      - ./observability/data/promtail:/tmp/promtail
+    networks:
+      - default
+      - docker_proxy_internal
+    depends_on:
+      - loki
+      - docker-socket-proxy
+    mem_limit: 128m
+    restart: unless-stopped
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.52.1
+    container_name: obs-cadvisor
+    command:
+      - "--docker_only=true"
+      - "--housekeeping_interval=15s"
+    ports:
+      - "127.0.0.1:8081:8080"
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+    networks:
+      - default
+    mem_limit: 192m
+    restart: unless-stopped
+
+  change_tracker:
+    build:
+      context: .
+      dockerfile: observability/change_tracker/Dockerfile
+    image: agentic-sre/change-tracker:v1.0.0
+    container_name: obs-change-tracker
+    environment:
+      DOCKER_PROXY_URL: http://docker-socket-proxy:2375
+      LOKI_PUSH_URL: http://loki:3100/loki/api/v1/push
+      COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:-agentic-sre}
+      POLL_INTERVAL_SECONDS: "5"
+    ports:
+      - "127.0.0.1:9108:9108"
+    networks:
+      - default
+      - docker_proxy_internal
+    depends_on:
+      - docker-socket-proxy
+      - loki
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:9108/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    mem_limit: 96m
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.2.2
+    container_name: obs-grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/data/grafana:/var/lib/grafana
+    networks:
+      - default
+    depends_on:
+      - prometheus
+      - loki
+    mem_limit: 256m
+    restart: unless-stopped
