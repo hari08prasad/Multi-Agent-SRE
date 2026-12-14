@@ -256,3 +256,39 @@ Returns exit code `0` if every entry's `seq`, `prev_hash`, and `entry_hash` are 
 # All Phase 4 tests including live Docker check
 .\.venv\Scripts\python.exe -m pytest -k "phase4" -v
 ```
+
+## 13. Phase 5: Live Observability Stack & `LiveBackend` (PowerShell)
+
+### Start / Stop the Observability Stack (Never `-v` or `prune`)
+```powershell
+# Start shop + observability stacks (bound to 127.0.0.1)
+docker compose up -d
+docker compose -f docker-compose.observability.yml up -d
+
+# Stop observability containers while keeping TSDB/Loki data
+docker compose -f docker-compose.observability.yml down
+```
+- Prometheus: `http://127.0.0.1:9090`
+- Loki: `http://127.0.0.1:3100`
+- Grafana: `http://127.0.0.1:3000` (user/password from `.env`)
+- Change Tracker `/metrics` & `/health`: `http://127.0.0.1:9108`
+
+### Establish a Clean Healthy Baseline After `faultinjector reset`
+Because Prometheus and Loki retain up to 2d / 24h of history (including earlier faults and `[1m]` `rate()`/`histogram_quantile()` windows), isolate any new run using an explicit window:
+1. Run `.\.venv\Scripts\python.exe -m faultinjector reset` and wait for healthy `/health` 200 responses.
+2. Wait at least **65–90 seconds** so Prometheus `[1m]` histogram/rate windows drain past the reset, plus **2–3 minutes** of healthy quiet traffic if relying on a trailing window (`--window-minutes 10`), **or** pass `--start` strictly after `T_reset + 65s`.
+
+### Run Read-Only Detection & Investigation Against Live Prometheus + Loki
+```powershell
+# Detect over the last 10 minutes (or set $env:BACKEND = "live")
+.\.venv\Scripts\python.exe -m agentic_sre detect --backend live --window-minutes 10
+
+# Investigate over an explicit UTC window
+.\.venv\Scripts\python.exe -m agentic_sre investigate --backend live --start 2026-12-13T18:09:00Z --end 2026-12-13T18:15:00Z --llm mock
+
+# Run live parity comparison (FakeBackend via capture_case vs LiveBackend)
+.\.venv\Scripts\python.exe scripts\live_parity_check.py --scenarios healthy bad_deploy_5xx
+
+# Run Phase 5 offline unit tests
+.\.venv\Scripts\python.exe -m pytest tests/test_phase5_observability.py -v
+```

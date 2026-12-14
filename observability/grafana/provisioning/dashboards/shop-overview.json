@@ -137,13 +137,13 @@
         },
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "sum by (service) (shop_container_memory_working_set_bytes{service!=\"loadgen\"})",
+          "expr": "max by (service) (shop_container_memory_working_set_bytes{service!=\"loadgen\"})",
           "legendFormat": "{{service}} container working set",
           "refId": "B"
         },
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "sum by (service) (shop_container_memory_limit_bytes{service!=\"loadgen\"})",
+          "expr": "max by (service) (shop_container_memory_limit_bytes{service!=\"loadgen\"})",
           "legendFormat": "{{service}} limit",
           "refId": "C"
         }
@@ -171,7 +171,7 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "sum by (service) (shop_container_restart_count)",
+          "expr": "max by (service) (shop_container_restart_count)",
           "legendFormat": "{{service}} RestartCount",
           "refId": "A"
         }
@@ -181,9 +181,10 @@
     },
     {
       "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Elapsed seconds since Docker State.StartedAt. shop_container_start_time_seconds holds the Unix epoch timestamp (0 before first start), so filtering > 0 and using max by (service) prevents ~63-year time() - 0 artifacts.",
       "fieldConfig": {
         "defaults": {
-          "unit": "s",
+          "unit": "dtdurations",
           "min": 0,
           "custom": { "lineWidth": 2, "fillOpacity": 10 }
         },
@@ -198,12 +199,12 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "time() - sum by (service) (shop_container_start_time_seconds)",
+          "expr": "clamp_min(time() - max by (service) (shop_container_start_time_seconds > 0), 0)",
           "legendFormat": "{{service}} uptime",
           "refId": "A"
         }
       ],
-      "title": "Container Uptime (Start-Time Cross-Check)",
+      "title": "Container Uptime (State.StartedAt Cross-Check)",
       "type": "timeseries"
     },
     {

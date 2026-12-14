@@ -66,11 +66,17 @@ logger = logging.getLogger("change_tracker")
 
 
 def redact_env_value(key: str, value: str) -> tuple[str, bool]:
-    """Redact secret env values and embedded URL credentials before hashing or logging."""
+    """Redact secret env values (by name or value) and embedded URL credentials."""
     if _SECRET_KEY_RE.search(key):
         return "[REDACTED]", True
     if _URL_CREDS_RE.search(value):
-        return _URL_CREDS_RE.sub(r"\1[REDACTED]\3", value), False
+        redacted_url = _URL_CREDS_RE.sub(r"\1[REDACTED]\3", value)
+        # If the rest of the URL also contains a secret-like token/key, redact fully.
+        if _SECRET_KEY_RE.search(redacted_url):
+            return "[REDACTED]", True
+        return redacted_url, False
+    if _SECRET_KEY_RE.search(value):
+        return "[REDACTED]", True
     return value, False
 
 
@@ -229,14 +235,16 @@ def diff_snapshots(
         red_bv, is_secret = redact_env_value(key, raw_bv) if raw_bv is not None else ("unset", False)
         red_av, is_secret_a = redact_env_value(key, raw_av) if raw_av is not None else ("unset", False)
         secret_key = is_secret or is_secret_a
+        before_val: str | None = None if raw_bv is None else ("[REDACTED]" if secret_key else red_bv)
+        after_val: str | None = None if raw_av is None else ("[REDACTED]" if secret_key else red_av)
 
         if key == "SERVICE_VERSION":
             events.append(
                 _base_event(
                     "version",
                     f"{svc} SERVICE_VERSION {red_bv} -> {red_av}",
-                    red_bv,
-                    red_av,
+                    before_val,
+                    after_val,
                 )
             )
         elif secret_key:
@@ -244,8 +252,8 @@ def diff_snapshots(
                 _base_event(
                     "config",
                     f"{svc} env var {key} updated (value redacted)",
-                    "[REDACTED]" if raw_bv is not None else "unset",
-                    "[REDACTED]" if raw_av is not None else "unset",
+                    before_val,
+                    after_val,
                 )
             )
         else:
@@ -253,8 +261,8 @@ def diff_snapshots(
                 _base_event(
                     "config",
                     f"{svc} env var {key} changed {red_bv} -> {red_av}",
-                    red_bv,
-                    red_av,
+                    before_val,
+                    after_val,
                 )
             )
 
@@ -267,7 +275,9 @@ def diff_snapshots(
                 after["container_id"],
             )
         )
-    elif before["started_at"] != after["started_at"] or before["restart_count"] != after["restart_count"]:
+    elif (before["started_at"] and before["started_at"] != after["started_at"]) or (
+        before["restart_count"] != after["restart_count"]
+    ):
         events.append(
             _base_event(
                 "container_start",
@@ -283,7 +293,8 @@ def diff_snapshots(
 class TrackerState:
     """Holds Prometheus metrics and polls Docker via the read-only socket proxy."""
 
-    def __init__(self) -> None:
+    def __init__(self, project_name: str = COMPOSE_PROJECT_NAME) -> None:
+        self.project_name = project_name
         self.registry = CollectorRegistry()
         self.restart_count_gauge = Gauge(
             "shop_container_restart_count",
@@ -361,7 +372,13 @@ class TrackerState:
             self._clear_old_labels(svc, prev_snap)
 
         self.restart_count_gauge.labels(service=svc, container_id=cid).set(snap["restart_count"])
-        self.start_time_gauge.labels(service=svc, container_id=cid).set(snap["started_epoch"])
+        if snap["started_epoch"] > 0:
+            self.start_time_gauge.labels(service=svc, container_id=cid).set(snap["started_epoch"])
+        else:
+            try:
+                self.start_time_gauge.remove(svc, cid)
+            except KeyError:
+                pass
         info_labels = (svc, cid, snap["image"], snap["service_version"])
         self.container_info_gauge.labels(*info_labels).set(1)
         self._active_info_labels[svc] = info_labels
@@ -399,7 +416,7 @@ class TrackerState:
 
     def poll_once(self, client: httpx.Client) -> None:
         filters = quote(
-            json.dumps({"label": [f"com.docker.compose.project={COMPOSE_PROJECT_NAME}"]})
+            json.dumps({"label": [f"com.docker.compose.project={self.project_name}"]})
         )
         resp = client.get(f"{DOCKER_PROXY_URL}/containers/json?all=1&filters={filters}", timeout=5.0)
         resp.raise_for_status()
@@ -413,6 +430,9 @@ class TrackerState:
         by_service: dict[str, dict[str, Any]] = {}
         for item in containers:
             labels = item.get("Labels") or {}
+            # Enforce project scoping locally even if an upstream proxy ignores query filters.
+            if str(labels.get("com.docker.compose.project", "")) != self.project_name:
+                continue
             svc = str(labels.get("com.docker.compose.service", ""))
             if svc not in TRACKED_SERVICES:
                 continue
@@ -429,6 +449,9 @@ class TrackerState:
             if insp_resp.status_code != 200:
                 continue
             insp_json = insp_resp.json()
+            insp_labels = insp_json.get("Config", {}).get("Labels") or {}
+            if str(insp_labels.get("com.docker.compose.project", "")) != self.project_name:
+                continue
 
             stats_json: dict[str, Any] | None = None
             if bool(insp_json.get("State", {}).get("Running", False)):

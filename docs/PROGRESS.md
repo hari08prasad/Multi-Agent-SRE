@@ -103,4 +103,17 @@
 - **Hash-bound single-use approvals**: Prevents TOCTOU/parameter swaps between what the human saw in the UI and what the executor runs.
 - **No auto-retry on `not_recovered`**: If a remediation (such as restarting a memory-leaking service) does not fix the underlying fault, `Verifier` flags `not_recovered` (e.g., memory climbing again) and escalates to a human instead of looping.
 - **Honest interim snapshot limits**: `scripts/live_snapshot.py` records ~3 minutes of the current stack without a prior quiet baseline, so faults requiring a quiet-vs-active baseline comparison (like `traffic_spike`) are harder to detect until Phase 5 adds live Prometheus queries.
-phase 4 approval.
+
+## Phase 5 Stage A & Stage B — Observability Stack Fixes, `LiveBackend` & Live Parity
+
+### What was built
+- **Stage A stack fixes (`docker-compose.observability.yml`, `observability/`)**:
+  - Removed `cadvisor` (`obs-cadvisor`) and its Prometheus job (it exposed no per-container `shop-*` labels on Docker Desktop WSL2); per-container metrics come from `change_tracker`.
+  - Fixed the Grafana "Container Uptime" panel from `time() - sum by (service) (shop_container_start_time_seconds)` (`unit: s`, which produced ~63.4-year `time() - 0` artifacts when pre-start `StartedAt` was `0`) to `clamp_min(time() - max by (service) (shop_container_start_time_seconds > 0), 0)` (`unit: dtdurations`), and suppressed `0.0` `started_epoch` emission in `tracker.py`.
+  - Enforced `com.docker.compose.project=agentic-sre` filtering in Python inside `tracker.py` `poll_once`, expanded `redact_env_value` to check both env var names and values (plus URL credentials), and aligned unset env var `before`/`after` values to `None`.
+- **Stage B live backend (`agentic_sre/tools/live_backend.py`, `config.py`, `cli.py`, `interfaces.py`)**:
+  - Implemented `PrometheusBackend`, `LokiBackend`, and `LiveBackend` over the `ObservabilityBackend` protocol using read-only `httpx` GET requests with retries, timeouts, explicit `[start, end]` windows, 15s grid resampling, untrusted-text sanitization, and `BACKEND=fake|live` selection (default `fake`).
+  - Uses `shop_container_restart_count` (never start-time changes) for restarts, `process_memory_bytes` + `shop_container_memory_limit_bytes` for memory rules, reset-aware raw counter deltas for `http_requests_total` / `http_request_errors_total` (avoiding `increase[15s]` empty series and `rate[1m]` 2-sample lag), transient 1–2 bucket recreate-gap bridging on `process_memory_bytes`, and `ERROR|WARNING|CRITICAL`-first LogQL retrieval.
+- **Tests & Parity (`tests/test_phase5_observability.py`, `scripts/live_parity_check.py`)**:
+  - Added stubbed unit tests for Stage A scoping/redaction/panel config and Stage B `LiveBackend`, resampling, change-event parity, CLI `--backend live`, and live-path prompt-injection safety.
+  - Verified 7/7 live parity (`healthy` + all 6 faults) between `scripts/capture_case.py` (`FakeBackend`) and `LiveBackend` on identical `[start, end]` windows (`detected_at` within `-5.50s` to `+9.52s`, exact match on incident opened/closed, suspect ranking, trigger signals, root cause category, affected service, and proposed action).
