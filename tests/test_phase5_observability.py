@@ -36,6 +36,7 @@ from agentic_sre.tools.live_backend import (
     LokiBackend,
     PrometheusBackend,
     create_backend,
+    sample_log_entries,
 )
 
 REPO_ROOT = PACKAGE_DIR.parent
@@ -623,3 +624,97 @@ def test_cli_live_backend_flag(
     assert payload["backend"] == "live"
     assert payload["diagnosis"]["root_cause_category"] == "bad_deploy"
     assert payload["diagnosis"]["affected_service"] == "frontend"
+
+
+def test_loki_log_sampling_parity_caps_info_to_2_per_bucket_and_keeps_all_errors() -> None:
+    # Build 20 INFO logs in bucket 0, 15 INFO logs in bucket 1, and 7 ERROR/WARNING logs.
+    t0 = datetime(2026, 12, 14, 12, 0, 0, tzinfo=timezone.utc)
+    t1 = t0 + timedelta(seconds=30)
+
+    raw_values: list[list[str]] = []
+    for idx in range(20):
+        ts = t0 + timedelta(milliseconds=200 * (idx + 1))
+        raw_values.append(
+            [
+                str(int(ts.timestamp() * 1_000_000_000)),
+                json.dumps(
+                    {
+                        "timestamp": ts.isoformat(),
+                        "service": "frontend",
+                        "level": "INFO",
+                        "message": f"GET /products -> 200 ({idx})",
+                        "trace_id": f"t-b0-{idx}",
+                    }
+                ),
+            ]
+        )
+    for idx in range(15):
+        ts = t0 + timedelta(seconds=15, milliseconds=200 * (idx + 1))
+        raw_values.append(
+            [
+                str(int(ts.timestamp() * 1_000_000_000)),
+                json.dumps(
+                    {
+                        "timestamp": ts.isoformat(),
+                        "service": "frontend",
+                        "level": "INFO",
+                        "message": f"POST /buy -> 200 ({idx})",
+                        "trace_id": f"t-b1-{idx}",
+                    }
+                ),
+            ]
+        )
+    for idx in range(7):
+        ts = t0 + timedelta(seconds=15 + idx)
+        lvl = "WARNING" if idx == 0 else "ERROR"
+        raw_values.append(
+            [
+                str(int(ts.timestamp() * 1_000_000_000)),
+                json.dumps(
+                    {
+                        "timestamp": ts.isoformat(),
+                        "service": "frontend",
+                        "level": lvl,
+                        "message": f"Failed to process purchase request ({idx})",
+                        "trace_id": f"t-err-{idx}",
+                        "status_code": 500,
+                    }
+                ),
+            ]
+        )
+
+    def loki_handler(request: httpx.Request) -> httpx.Response:
+        q = request.url.params.get("query", "")
+        if "ERROR|WARNING|CRITICAL" in q:
+            vals = [v for v in raw_values if '"level": "ERROR"' in v[1] or '"level": "WARNING"' in v[1]]
+        elif 'level="INFO"' in q:
+            vals = [v for v in raw_values if '"level": "INFO"' in v[1]]
+        else:
+            vals = raw_values
+        return httpx.Response(
+            200,
+            json={
+                "status": "success",
+                "data": {
+                    "resultType": "streams",
+                    "result": [{"stream": {"job": "shop", "service": "frontend"}, "values": vals}],
+                },
+            },
+        )
+
+    loki = LokiBackend(
+        base_url="http://loki.test:3100",
+        start=t0,
+        end=t1,
+        client=httpx.Client(transport=httpx.MockTransport(loki_handler)),
+    )
+    entries = loki.get_logs(Service.FRONTEND, t0, t1, level=None, limit=500)
+    info_kept = [e for e in entries if e.level.upper() == "INFO"]
+    err_warn_kept = [e for e in entries if e.level.upper() in {"ERROR", "WARNING", "CRITICAL"}]
+
+    # 2 buckets * max 2 INFO/bucket = 4 INFO entries; all 7 ERROR/WARNING entries kept.
+    assert len(info_kept) == 4
+    assert len(err_warn_kept) == 7
+    assert len(entries) == 11
+    # Pin sample_log_entries directly as well.
+    assert len(sample_log_entries(entries)) == 11

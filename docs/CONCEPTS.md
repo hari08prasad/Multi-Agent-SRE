@@ -14,17 +14,20 @@ This guide explains the core tools used in Agentic SRE without jargon.
   `{"timestamp": "...", "service": "checkout", "level": "ERROR", "message": "...", "trace_id": "a1b2c3d4"}`
 - **Why `trace_id` matters**: One user click (`POST /buy`) hops across `frontend -> checkout -> inventory -> payments`. Sharing one `trace_id` across all four services lets you (and our Logs Agent) filter all logs belonging to a single failing request.
 
-## 3. Prometheus (Metrics) — *wired in Phase 5, exposed in Phase 1*
-- **What it is**: A time-series database that scrapes (fetches) `/metrics` from every service every few seconds and stores numbers over time.
-- **Four metrics every service exposes**:
+## 3. Prometheus & PromQL (Metrics) — *wired in Phase 5, exposed in Phase 1*
+- **Prometheus**: A time-series database that scrapes (fetches) `/metrics` from every service every 15 seconds and stores numbers over time.
+- **PromQL**: Prometheus's query language. You ask questions like `histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket[1m])))` to compute p95 latency, or `max by (service) (shop_container_restart_count)` to read Docker restart counts.
+- **Four core metrics every service exposes**:
   1. `http_requests_total` — how many requests arrived (traffic).
   2. `http_request_errors_total` — how many failed with HTTP 5xx (errors).
   3. `http_request_duration_seconds` — a histogram of response times so we can compute **p95 latency** (the speed of the slowest 5% of requests).
   4. `process_memory_bytes` — how much RAM the service is using (catches memory leaks before an OOM kill).
 
-## 4. Loki & Promtail (Logs) — *added in Phase 5*
-- **Promtail** is a lightweight log collector that reads container `stdout` JSON logs.
-- **Loki** stores and indexes those logs by labels (like `service="checkout"`), acting like "Prometheus for logs." Our Logs Agent will query Loki when investigating an incident.
+## 4. Loki, Promtail, LogQL & Grafana (Logs & Dashboards) — *added in Phase 5*
+- **Promtail**: A lightweight log collector that reads container `stdout` JSON logs from Docker (via the read-only socket proxy) and pushes them to Loki with labels (`job="shop"`, `service`, `level`).
+- **Loki**: Stores and indexes those logs by labels, acting like "Prometheus for logs." Our Logs Agent queries Loki when investigating an incident, and `change_tracker` pushes config/version/limit change events under `job="changes"`.
+- **LogQL**: Loki's query language. You filter streams by labels in curly braces, such as `{job="shop", service="frontend", level=~"ERROR|WARNING|CRITICAL"}` or `{job="changes"}`.
+- **Grafana**: A read-only web dashboard (`http://127.0.0.1:3000`) pre-provisioned with Prometheus and Loki charts so humans can watch request rates, 5xx errors, p95 latency, memory vs. limits, restarts, logs, and operational changes in real time.
 
 ## 5. LangGraph (Multi-Agent Investigation) — *added in Phase 3*
 - **What it is**: A Python framework for building AI workflows as a graph of steps (nodes) sharing a state dictionary.

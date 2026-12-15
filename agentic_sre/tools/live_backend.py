@@ -114,6 +114,37 @@ def _sanitize_json_value(value: Any, depth: int = 0) -> Any:
     return _sanitize_text(value, max_len=200)
 
 
+def sample_log_entries(
+    entries: list[LogEntry],
+    *,
+    max_info_per_bucket: int = 2,
+    bucket_seconds: int = DEFAULT_STEP_SECONDS,
+) -> list[LogEntry]:
+    """Keep all WARNING/ERROR/CRITICAL entries and at most 2 INFO entries per (service, 15s bucket).
+
+    Matches the deterministic sampling rule in `scripts/capture_case.py` so live
+    Loki queries produce the same log counts and `log_volume` findings as recorded cases.
+    """
+    ordered = sorted(
+        entries,
+        key=lambda item: (item.timestamp, item.service.value, item.level, item.message, item.trace_id),
+    )
+    kept: list[LogEntry] = []
+    info_counts: dict[tuple[str, int], int] = {}
+    for entry in ordered:
+        lvl = entry.level.upper()
+        if lvl in {"WARNING", "ERROR", "CRITICAL"}:
+            kept.append(entry)
+            continue
+        bucket = int(entry.timestamp.timestamp()) // max(1, bucket_seconds)
+        key = (entry.service.value, bucket)
+        cnt = info_counts.get(key, 0)
+        if cnt < max_info_per_bucket:
+            info_counts[key] = cnt + 1
+            kept.append(entry)
+    return kept
+
+
 def build_15s_grid(
     start: datetime,
     end: datetime,
@@ -584,7 +615,11 @@ class LokiBackend:
         level: str | None = None,
         limit: int = 200,
     ) -> list[LogEntry]:
-        """Return up to `limit` sanitized log entries, prioritizing ERROR/WARNING lines."""
+        """Return up to `limit` log entries matching capture_case sampling parity.
+
+        Keeps all WARNING/ERROR/CRITICAL entries and samples INFO entries to at
+        most 2 per service per 15s bucket across the full [start, end] window.
+        """
         svc = _coerce_service(service)
         if limit <= 0:
             return []
@@ -599,16 +634,28 @@ class LokiBackend:
                 .replace("{service}", svc.value)
                 .replace("{level}", target_level)
             )
-            rows = self._query_loki_range(logql, utc_start, utc_end, limit=limit, direction="FORWARD")
+            if target_level in {"WARNING", "ERROR", "CRITICAL"}:
+                rows = self._query_loki_range(logql, utc_start, utc_end, limit=limit, direction="FORWARD")
+            else:
+                rows = self._query_sampled_info_rows(logql, utc_start, utc_end)
         else:
-            # Fetch WARNING/ERROR/CRITICAL first so high INFO volume never hides errors.
+            # 1) Fetch WARNING/ERROR/CRITICAL first so high INFO volume never hides errors.
             priority_q = LOGQL_QUERIES["logs_errors_warnings"].replace("{service}", svc.value)
-            rows = self._query_loki_range(priority_q, utc_start, utc_end, limit=limit, direction="FORWARD")
-            if len(rows) < limit:
+            rows = self._query_loki_range(
+                priority_q, utc_start, utc_end, limit=max(limit, 500), direction="FORWARD"
+            )
+            # 2) Fetch INFO lines across the full window (skipping flooded 15s buckets if needed).
+            info_q = (
+                LOGQL_QUERIES["logs_by_level"]
+                .replace("{service}", svc.value)
+                .replace("{level}", "INFO")
+            )
+            info_rows = self._query_sampled_info_rows(info_q, utc_start, utc_end)
+            if not info_rows:
+                # Fallback for unit-test stubs or unlabelled streams that don't carry level="INFO".
                 all_q = LOGQL_QUERIES["logs_all"].replace("{service}", svc.value)
-                rows.extend(
-                    self._query_loki_range(all_q, utc_start, utc_end, limit=limit, direction="FORWARD")
-                )
+                info_rows = self._query_sampled_info_rows(all_q, utc_start, utc_end)
+            rows.extend(info_rows)
             target_level = None
 
         entries: list[LogEntry] = []
@@ -632,8 +679,40 @@ class LokiBackend:
             seen.add(dedup_key)
             entries.append(entry)
 
-        entries.sort(key=lambda item: item.timestamp)
-        return entries[:limit]
+        sampled = sample_log_entries(entries, max_info_per_bucket=2, bucket_seconds=DEFAULT_STEP_SECONDS)
+        return sampled[:limit]
+
+    def _query_sampled_info_rows(
+        self,
+        logql: str,
+        utc_start: datetime,
+        utc_end: datetime,
+        *,
+        batch_limit: int = 1000,
+    ) -> list[tuple[dict[str, str], int, str]]:
+        """Fetch INFO rows across [start, end], jumping past flooded 15s buckets on traffic spikes."""
+        collected: list[tuple[dict[str, str], int, str]] = []
+        cur_start = utc_start
+        max_iters = 60
+        for _ in range(max_iters):
+            if cur_start > utc_end:
+                break
+            batch = self._query_loki_range(
+                logql, cur_start, utc_end, limit=batch_limit, direction="FORWARD"
+            )
+            if not batch:
+                break
+            collected.extend(batch)
+            if len(batch) < batch_limit:
+                break
+            # Batch hit limit (e.g., traffic_spike): advance past the last seen 15s bucket.
+            last_ns = max(ts_ns for _, ts_ns, _ in batch)
+            next_bucket_epoch = ((last_ns // 1_000_000_000) // DEFAULT_STEP_SECONDS + 1) * DEFAULT_STEP_SECONDS
+            next_start = datetime.fromtimestamp(float(next_bucket_epoch), tz=timezone.utc)
+            if next_start <= cur_start:
+                next_start = cur_start + timedelta(seconds=DEFAULT_STEP_SECONDS)
+            cur_start = next_start
+        return collected
 
     def get_recent_changes(
         self,

@@ -122,6 +122,24 @@ flowchart TD
   - `restart_count`: `max by (service) (shop_container_restart_count{service="<svc>"})` (Docker `RestartCount`; forward-filled).
   - `memory_limit_bytes`: `max by (service) (shop_container_memory_limit_bytes{service="<svc>"})` (forward/back-filled).
 - **LogQL & Change-Event Parity**:
-  - `get_logs`: Queries `{job="shop",service="<svc>",level=~"ERROR|WARNING|CRITICAL"}` first so high `INFO` volume never hides errors, then fills up to `limit` with `{job="shop",service="<svc>"}`.
+  - `get_logs`: Queries `{job="shop",service="<svc>",level=~"ERROR|WARNING|CRITICAL"}` first so high `INFO` volume never hides errors, then samples `INFO` lines across the full window (skipping flooded 15s buckets if needed) and applies `sample_log_entries` (keep all `WARNING`/`ERROR`/`CRITICAL`, at most 2 `INFO` per service per 15s bucket, matching `scripts/capture_case.py`).
   - `get_recent_changes`: Queries `{job="changes"}`, excludes `container_start` events (restarts are tracked by `restart_count`), normalizes `"unset"` to `None`, strips extra metadata (`env_hash`, `container_id`, etc.) to match the 6-field `ChangeEvent` schema, and enforces deterministic tie-breaking. Live `DATABASE_URL` password redaction (`[REDACTED]`) intentionally differs from unredacted recorded `changes.json` so secrets never reach Loki.
 - **Explicit Window & Untrusted Data**: Every query is scoped to an explicit `[start, end]` window (default trailing `LIVE_WINDOW_MINUTES=10`) so prior TSDB/Loki history does not pollute runs. All Prometheus/Loki strings are sanitized (control chars stripped, bounded lengths) and strictly Pydantic-validated as untrusted data.
+
+## Phase 5 Stage C — Live Monitor & End-to-End Closed Loop
+
+```mermaid
+flowchart LR
+    PROM["Prometheus :9090"] -->|"LiveBackend (read-only)"| MON["live_monitor (15s loop)"]
+    LOKI["Loki :3100"] -->|"LiveBackend (read-only)"| MON
+    MON -->|"detect_incident + qwen2.5:3b (Ollama)"| DIAG["Diagnosis + Timeline + Baselines"]
+    DIAG -->|"POST /api/incidents (X-Session-Token)"| APP["Approval Service (127.0.0.1:8050)"]
+    APP -->|"Human Approve (dry-run OFF)"| EXEC["DockerComposeRunner + Verifier"]
+    APP -->|"GET /api/incidents/{id}"| MON
+```
+
+- **Package & Trust Boundaries (`live_monitor/`)**: Lives outside `agentic_sre/`. May import `agentic_sre` read-only (`detect_incident`, `run_investigation`, `LiveBackend`, `DetectorConfig`), never imports `docker`, `subprocess`, `faultinjector`, `approval_service`, or `scripts`, and never reads `ground_truth/` or `manifest*.json`.
+- **Warm-up, De-duplication & Cooldown**:
+  - Requires a clean healthy warm-up (`warmup_seconds=90`, `warmup_healthy_polls=3`) after startup and after every closed incident or reset before arming.
+  - Polls `GET /api/incidents/{id}` on `approval_service`; while an incident is `pending`, `approved`, `executing`, or `verifying`, no duplicate incident is opened. Once terminal (`recovered`, `not_recovered`, `rejected`, `expired`, `failed`, `executed`), enters a `65s` cooldown and advances `window_floor` so `[1m]` Prometheus windows drain cleanly before re-arming.
+- **Episode Timeline**: Records `detected_at`, `investigation_started`, `diagnosis_ready`, and `submitted_at` both inside the submitted `IncidentRecord.timeline` and in git-ignored `live_monitor/data/episodes.jsonl`.

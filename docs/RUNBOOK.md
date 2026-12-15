@@ -290,5 +290,31 @@ Because Prometheus and Loki retain up to 2d / 24h of history (including earlier 
 .\.venv\Scripts\python.exe scripts\live_parity_check.py --scenarios healthy bad_deploy_5xx
 
 # Run Phase 5 offline unit tests
-.\.venv\Scripts\python.exe -m pytest tests/test_phase5_observability.py -v
+.\.venv\Scripts\python.exe -m pytest tests/test_phase5_observability.py tests/test_phase5_live_monitor.py -m "not docker and not llm" -v
 ```
+
+## 14. Phase 5 Stage C: Running `live_monitor` + Approval UI Demo (PowerShell)
+
+1. **Start Ollama (`qwen2.5:3b`)** in Terminal 1:
+   ```powershell
+   & "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe" serve
+   ```
+2. **Start the Approval UI** (`http://127.0.0.1:8050`) in Terminal 2:
+   ```powershell
+   .\.venv\Scripts\python.exe -m approval_service.app --port 8050 --verify-window 90
+   ```
+3. **Start `live_monitor`** in Terminal 3 (15s loop, 90s healthy warm-up, `qwen2.5:3b`):
+   ```powershell
+   .\.venv\Scripts\python.exe -m live_monitor --llm ollama --model qwen2.5:3b --window-minutes 10 --warmup-seconds 90 --reset-state
+   ```
+4. **Demo / Evaluation workflow**:
+   - Wait until `live_monitor` prints `"armed": true`.
+   - Inject a fault in Terminal 4: `.\.venv\Scripts\python.exe -m faultinjector inject bad_deploy_5xx`
+   - Once `live_monitor` submits the diagnosis, open `http://127.0.0.1:8050/`, verify Dry-Run OFF (if running real remediation), click **Approve Action**, and wait for the 90s Verifier result.
+   - Record timing from `faultinjector status` + `live_monitor` episodes:
+     ```powershell
+     .\.venv\Scripts\python.exe scripts\stage_c_runner.py record --label bad_deploy_5xx_run1 --scenario bad_deploy_5xx --kind fault_run1
+     .\.venv\Scripts\python.exe scripts\stage_c_runner.py table
+     ```
+   - Always reset between fault runs (`.\.venv\Scripts\python.exe -m faultinjector reset`) and wait for `live_monitor` cooldown + healthy warm-up (`"armed": true`) before the next injection.
+5. **Stop cleanly**: `Ctrl+C` in Terminals 1–3; optionally stop containers without wiping volumes (`docker compose -f docker-compose.observability.yml down` and `docker compose down`).
