@@ -24,6 +24,7 @@ class MonitorConfig:
     prometheus_url: str = os.getenv("PROMETHEUS_URL", "http://127.0.0.1:9090")
     loki_url: str = os.getenv("LOKI_URL", "http://127.0.0.1:3100")
     approval_url: str = os.getenv("APPROVAL_URL", "http://127.0.0.1:8050")
+    ollama_url: str = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434")
     llm_provider: str = os.getenv("LLM_PROVIDER", "ollama")
     llm_model: str = os.getenv("OLLAMA_MODEL", "qwen2.5:3b")
     token_path: Path = DEFAULT_TOKEN_PATH

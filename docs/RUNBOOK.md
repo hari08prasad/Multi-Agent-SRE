@@ -293,28 +293,88 @@ Because Prometheus and Loki retain up to 2d / 24h of history (including earlier 
 .\.venv\Scripts\python.exe -m pytest tests/test_phase5_observability.py tests/test_phase5_live_monitor.py -m "not docker and not llm" -v
 ```
 
-## 14. Phase 5 Stage C: Running `live_monitor` + Approval UI Demo (PowerShell)
+## 14. Phase 5 Stage C: Running `live_monitor` + Approval UI Routine (PowerShell)
 
-1. **Start Ollama (`qwen2.5:3b`)** in Terminal 1:
+### Start Order (3 Terminals + Operator Browser)
+1. **Docker stack & baseline check** (Terminal 3):
+   ```powershell
+   docker compose up -d
+   docker compose -f docker-compose.observability.yml up -d
+   .\.venv\Scripts\python.exe -m faultinjector status
+   ```
+2. **Ollama (`qwen2.5:3b`)** (Terminal 1):
    ```powershell
    & "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe" serve
    ```
-2. **Start the Approval UI** (`http://127.0.0.1:8050`) in Terminal 2:
+3. **Approval UI (`http://127.0.0.1:8050`)** (Terminal 2):
    ```powershell
    .\.venv\Scripts\python.exe -m approval_service.app --port 8050 --verify-window 90
    ```
-3. **Start `live_monitor`** in Terminal 3 (15s loop, 90s healthy warm-up, `qwen2.5:3b`):
+   - **Keyboard step**: Open `http://127.0.0.1:8050/`, enter your operator name, click **Disable Dry-Run (Go Live)**, and confirm.
+4. **Live Monitor (`15s` loop, `90s` warm-up)** (Terminal 4; set `OLLAMA_KEEP_ALIVE=30m` if you want to avoid 4–7s model reload latency between runs):
    ```powershell
+   $env:OLLAMA_KEEP_ALIVE = "30m"
    .\.venv\Scripts\python.exe -m live_monitor --llm ollama --model qwen2.5:3b --window-minutes 10 --warmup-seconds 90 --reset-state
    ```
-4. **Demo / Evaluation workflow**:
-   - Wait until `live_monitor` prints `"armed": true`.
-   - Inject a fault in Terminal 4: `.\.venv\Scripts\python.exe -m faultinjector inject bad_deploy_5xx`
-   - Once `live_monitor` submits the diagnosis, open `http://127.0.0.1:8050/`, verify Dry-Run OFF (if running real remediation), click **Approve Action**, and wait for the 90s Verifier result.
-   - Record timing from `faultinjector status` + `live_monitor` episodes:
-     ```powershell
-     .\.venv\Scripts\python.exe scripts\stage_c_runner.py record --label bad_deploy_5xx_run1 --scenario bad_deploy_5xx --kind fault_run1
-     .\.venv\Scripts\python.exe scripts\stage_c_runner.py table
-     ```
-   - Always reset between fault runs (`.\.venv\Scripts\python.exe -m faultinjector reset`) and wait for `live_monitor` cooldown + healthy warm-up (`"armed": true`) before the next injection.
-5. **Stop cleanly**: `Ctrl+C` in Terminals 1–3; optionally stop containers without wiping volumes (`docker compose -f docker-compose.observability.yml down` and `docker compose down`).
+   Wait until Terminal 4 prints `"armed": true` before injecting anything.
+
+### Remaining Fault Runs (Run 1 = Approve & Verify; Run 2 = Reject with Reason)
+Run these 5 scenarios one at a time in Terminal 3 (`bad_deploy_5xx` Run 1 & Run 2 are already recorded):
+`db_pool_exhaustion`, `memory_leak`, `slow_dependency`, `crash_loop`, `traffic_spike`.
+
+For each `<fault>`:
+```powershell
+# --- Run 1 (Approve + Verify) ---
+# Ensure Terminal 4 prints "armed": true first
+.\.venv\Scripts\python.exe -m faultinjector inject <fault>
+# [AT KEYBOARD] Wait for Terminal 4 "action": "submitted" -> open http://127.0.0.1:8050/ ->
+#   click "Approve Action" -> wait ~90s for Verifier outcome.
+.\.venv\Scripts\python.exe scripts\stage_c_runner.py record --label <fault>_run1 --scenario <fault> --kind fault_run1
+.\.venv\Scripts\python.exe -m faultinjector reset
+# Wait for Terminal 4 cooldown (65s) + warm-up (90s -> "armed": true).
+
+# --- Run 2 (Detect + Diagnose Only -> Reject) ---
+.\.venv\Scripts\python.exe -m faultinjector inject <fault>
+# [AT KEYBOARD] Wait for Terminal 4 "action": "submitted" -> open http://127.0.0.1:8050/ ->
+#   click "Reject" with a clear reason (e.g. "Stage C run 2 detection-only test").
+.\.venv\Scripts\python.exe scripts\stage_c_runner.py record --label <fault>_run2 --scenario <fault> --kind fault_run2
+.\.venv\Scripts\python.exe -m faultinjector reset
+# Wait for Terminal 4 cooldown + warm-up ("armed": true).
+```
+
+### Two 15-Minute Healthy Windows (30 Min Total False-Alarm Check)
+With no fault active and Terminal 4 showing `"armed": true`, leave `live_monitor` running undisturbed for **30 minutes** (two 15-minute windows). Verify `0` false-alarm incidents appear in Terminal 4 or `http://127.0.0.1:8050/`.
+
+### Two Benign Events (No Fault Injected)
+With Terminal 4 showing `"armed": true`, run each benign event one at a time (writes into `evaluation/results/raw/stagec_benign/` without touching `cases_real/`), waiting ~3 minutes of healthy `"armed": true` traffic after each:
+```powershell
+.\.venv\Scripts\python.exe scripts\stage_c_runner.py benign-event --scenario benign_restart
+.\.venv\Scripts\python.exe scripts\stage_c_runner.py benign-event --scenario benign_version_bump
+```
+
+### Manual `memory_leak` Comparison: `restart_service` vs. `rollback_deployment`
+*(Pause or ignore `live_monitor` during these manual UI submissions, or run with `live_monitor` stopped so it doesn't auto-submit a duplicate; keep `approval_service.app` running with Dry-Run OFF.)*
+```powershell
+# --- Pass A: restart_service ---
+.\.venv\Scripts\python.exe -m faultinjector inject memory_leak
+Start-Sleep -Seconds 60
+.\.venv\Scripts\python.exe scripts\stage_c_runner.py submit-manual --service payments --action restart_service
+# [AT KEYBOARD] Approve in http://127.0.0.1:8050/ and wait 90s for Verifier outcome.
+.\.venv\Scripts\python.exe -m faultinjector reset
+
+# --- Pass B: rollback_deployment ---
+.\.venv\Scripts\python.exe -m faultinjector inject memory_leak
+Start-Sleep -Seconds 60
+.\.venv\Scripts\python.exe scripts\stage_c_runner.py submit-manual --service payments --action rollback_deployment
+# [AT KEYBOARD] Approve in http://127.0.0.1:8050/ and wait 90s for Verifier outcome.
+.\.venv\Scripts\python.exe -m faultinjector reset
+```
+
+### Print Updated Stage C Table & Verify Audit Chain
+```powershell
+.\.venv\Scripts\python.exe scripts\stage_c_runner.py table
+.\.venv\Scripts\python.exe -m approval_service.audit verify
+```
+
+### Stop Cleanly
+Press `Ctrl+C` in Terminals 1–4; optionally stop containers without wiping volumes (`docker compose -f docker-compose.observability.yml down` and `docker compose down`).

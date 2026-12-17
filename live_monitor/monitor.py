@@ -52,6 +52,43 @@ def resolve_session_token(
     )
 
 
+def query_ollama_gpu_placement(
+    http_client: httpx.Client,
+    ollama_url: str,
+    model_name: str,
+    timeout_seconds: float = 3.0,
+) -> str | None:
+    """Read Ollama /api/ps (equivalent to `ollama ps`) for GPU/CPU VRAM split."""
+    url = f"{ollama_url.rstrip('/')}/api/ps"
+    try:
+        resp = http_client.get(url, timeout=timeout_seconds)
+        if resp.status_code != 200:
+            return None
+        payload = resp.json()
+    except (httpx.RequestError, ValueError, TypeError):
+        return None
+
+    models = payload.get("models") if isinstance(payload, dict) else None
+    if not isinstance(models, list):
+        return None
+    for entry in models:
+        if not isinstance(entry, dict):
+            continue
+        name = str(entry.get("name") or entry.get("model") or "")
+        if name != model_name and not name.startswith(f"{model_name}:"):
+            continue
+        size = entry.get("size")
+        size_vram = entry.get("size_vram")
+        if isinstance(size, (int, float)) and size > 0 and isinstance(size_vram, (int, float)):
+            gpu_pct = max(0, min(100, round(100.0 * float(size_vram) / float(size))))
+            if gpu_pct >= 100:
+                return "100% GPU"
+            if gpu_pct <= 0:
+                return "100% CPU"
+            return f"{gpu_pct}% GPU / {100 - gpu_pct}% CPU"
+    return "unloaded"
+
+
 def compute_healthy_baselines(
     backend: LiveBackend,
     start: datetime,
@@ -348,9 +385,23 @@ class LiveMonitor:
 
         attempts = result.get("llm_attempts", []) or []
         llm_seconds = round(sum(float(a.get("latency_ms") or 0.0) for a in attempts) / 1000.0, 3)
-        prompt_tokens = attempts[-1].get("prompt_tokens") if attempts else None
-        output_tokens = attempts[-1].get("output_tokens") if attempts else None
+        last_attempt = attempts[-1] if attempts else {}
+        prompt_tokens = last_attempt.get("prompt_tokens")
+        output_tokens = last_attempt.get("output_tokens")
+        load_duration_ms = last_attempt.get("load_duration_ms")
+        prompt_eval_duration_ms = last_attempt.get("prompt_eval_duration_ms")
+        eval_duration_ms = last_attempt.get("eval_duration_ms")
+        eval_tokens_per_sec = last_attempt.get("eval_tokens_per_sec")
         fallback_used = bool(result.get("fallback_used", False))
+        gpu_placement = (
+            query_ollama_gpu_placement(
+                self._http_client,
+                self.config.ollama_url,
+                self.config.llm_model,
+            )
+            if self.config.llm_provider == "ollama"
+            else None
+        )
 
         baseline_end = min(win_end, incident.detected_at)
         baselines = compute_healthy_baselines(backend, win_start, baseline_end, self.detector_config)
@@ -365,6 +416,11 @@ class LiveMonitor:
             "llm_seconds": llm_seconds,
             "prompt_tokens": prompt_tokens,
             "output_tokens": output_tokens,
+            "load_duration_ms": load_duration_ms,
+            "prompt_eval_duration_ms": prompt_eval_duration_ms,
+            "eval_duration_ms": eval_duration_ms,
+            "eval_tokens_per_sec": eval_tokens_per_sec,
+            "gpu_placement": gpu_placement,
             "fallback_used": fallback_used,
         }
         created = self._post_diagnosis(diagnosis, baselines, timeline)
@@ -391,6 +447,11 @@ class LiveMonitor:
             "time_to_submission_s": round((submitted_at - detected_at).total_seconds(), 3),
             "prompt_tokens": prompt_tokens,
             "output_tokens": output_tokens,
+            "load_duration_ms": load_duration_ms,
+            "prompt_eval_duration_ms": prompt_eval_duration_ms,
+            "eval_duration_ms": eval_duration_ms,
+            "eval_tokens_per_sec": eval_tokens_per_sec,
+            "gpu_placement": gpu_placement,
             "fallback_used": fallback_used,
             "trigger_signals": list(incident.trigger_signals),
             "suspected_services": [s.value for s in incident.suspected_services],

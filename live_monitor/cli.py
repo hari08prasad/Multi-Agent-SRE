@@ -23,6 +23,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--prometheus-url", default="http://127.0.0.1:9090")
     parser.add_argument("--loki-url", default="http://127.0.0.1:3100")
     parser.add_argument("--approval-url", default="http://127.0.0.1:8050")
+    parser.add_argument("--ollama-url", default="http://127.0.0.1:11434")
     parser.add_argument("--llm", choices=["ollama", "mock"], default="ollama")
     parser.add_argument("--model", default="qwen2.5:3b")
     parser.add_argument("--token", default=None, help="Optional X-Session-Token override")
@@ -51,6 +52,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         prometheus_url=args.prometheus_url,
         loki_url=args.loki_url,
         approval_url=args.approval_url,
+        ollama_url=args.ollama_url,
         llm_provider=args.llm,
         llm_model=args.model,
         token_path=args.token_path,

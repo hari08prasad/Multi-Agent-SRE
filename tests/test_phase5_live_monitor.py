@@ -21,11 +21,13 @@ from approval_service.config import ApprovalSettings
 from approval_service.runner import FakeRunner
 from approval_service.service import ApprovalService
 from live_monitor.config import MonitorConfig
-from live_monitor.monitor import LiveMonitor
+from live_monitor.monitor import LiveMonitor, query_ollama_gpu_placement
+from scripts import stage_c_runner
 from tests.test_phase5_observability import _build_stub_prom_and_loki_clients
 
 REPO_ROOT = PACKAGE_DIR.parent
 LIVE_MONITOR_DIR = REPO_ROOT / "live_monitor"
+APPROVAL_SERVICE_DIR = REPO_ROOT / "approval_service"
 
 
 def test_stage_c_import_and_data_isolation_scans() -> None:
@@ -91,6 +93,37 @@ def test_stage_c_import_and_data_isolation_scans() -> None:
                     f"{py_path} references forbidden path {val!r}"
                 )
 
+    # 3. Neither agentic_sre, live_monitor, nor approval_service may ever read
+    #    registry_correct_fix or ground_truth or import faultinjector.
+    for root_dir in (PACKAGE_DIR, LIVE_MONITOR_DIR, APPROVAL_SERVICE_DIR):
+        for py_path in root_dir.rglob("*.py"):
+            if "__pycache__" in py_path.parts:
+                continue
+            src = py_path.read_text(encoding="utf-8")
+            tree = ast.parse(src, filename=str(py_path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        assert alias.name.split(".")[0] != "faultinjector", f"{py_path} imports faultinjector"
+                elif isinstance(node, ast.ImportFrom):
+                    assert (node.module or "").split(".")[0] != "faultinjector", (
+                        f"{py_path} imports from faultinjector"
+                    )
+                elif isinstance(node, ast.Name):
+                    assert node.id not in {"registry_correct_fix", "ground_truth"}, (
+                        f"{py_path} references identifier {node.id}"
+                    )
+                elif isinstance(node, ast.Attribute):
+                    assert node.attr not in {"registry_correct_fix", "ground_truth"}, (
+                        f"{py_path} accesses attribute {node.attr}"
+                    )
+                elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                    val = node.value.lower()
+                    if "never reads" in val or "never read" in val:
+                        continue
+                    assert "registry_correct_fix" not in val, f"{py_path} contains string 'registry_correct_fix'"
+                    assert "ground_truth" not in val, f"{py_path} contains string 'ground_truth'"
+
 
 def test_live_monitor_warmup_detect_dedup_cooldown_and_resume(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -107,10 +140,24 @@ def test_live_monitor_warmup_detect_dedup_cooldown_and_resume(
     app = create_app(service=approval_svc, session_token="mon-token", write_token_file=False)
     app_client = TestClient(app)
 
-    # Route LiveMonitor's approval_service HTTP calls directly to the in-memory FastAPI TestClient.
+    # Route LiveMonitor's approval_service and Ollama /api/ps HTTP calls through stubs.
     def approval_handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path
         headers = dict(request.headers)
+        if request.method == "GET" and path == "/api/ps":
+            return httpx.Response(
+                200,
+                json={
+                    "models": [
+                        {
+                            "name": "qwen2.5:3b",
+                            "model": "qwen2.5:3b",
+                            "size": 2_000_000_000,
+                            "size_vram": 2_000_000_000,
+                        }
+                    ]
+                },
+            )
         if request.method == "GET":
             r = app_client.get(path, headers=headers)
             return httpx.Response(r.status_code, json=r.json())
@@ -144,6 +191,8 @@ def test_live_monitor_warmup_detect_dedup_cooldown_and_resume(
                     "message": {"content": __import__("json").dumps(payload)},
                     "prompt_eval_count": 1610,
                     "eval_count": 62,
+                    "load_duration": 120_000_000,
+                    "prompt_eval_duration": 500_000_000,
                     "eval_duration": 800_000_000,
                     "done_reason": "stop",
                 }
@@ -223,11 +272,26 @@ def test_live_monitor_warmup_detect_dedup_cooldown_and_resume(
     assert sub["proposed_action"] == "rollback_deployment"
     assert sub["fallback_used"] is False
     assert sub["prompt_tokens"] == 1610
+    assert sub["load_duration_ms"] == 120.0
+    assert sub["prompt_eval_duration_ms"] == 500.0
+    assert sub["eval_duration_ms"] == 800.0
+    assert sub["eval_tokens_per_sec"] == 77.5
+    assert sub["gpu_placement"] == "100% GPU"
 
     inc_id = sub["approval_incident_id"]
     stored = approval_svc.get_incident(inc_id)
-    for k in ("detected_at", "investigation_started", "diagnosis_ready", "submitted_at"):
-        assert k in stored.timeline and stored.timeline[k]
+    for k in (
+        "detected_at",
+        "investigation_started",
+        "diagnosis_ready",
+        "submitted_at",
+        "load_duration_ms",
+        "prompt_eval_duration_ms",
+        "eval_duration_ms",
+        "eval_tokens_per_sec",
+        "gpu_placement",
+    ):
+        assert stored.timeline.get(k) is not None
 
     # 5. De-duplication: reload monitor from persisted state_path (resume support) and verify no duplicate.
     resumed = LiveMonitor(
@@ -256,6 +320,189 @@ def test_live_monitor_warmup_detect_dedup_cooldown_and_resume(
     clock["now"] = t0 + timedelta(seconds=285)
     assert resumed.step_once()["action"] == "cooldown"
     assert len(approval_svc.list_incidents()) == 1
+
+
+def test_stage_c_runner_new_fields_backfill_table_and_manual_submit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # 1. Stubbed /api/ps GPU placement formats (100% GPU, split GPU/CPU, unloaded).
+    def ps_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/ps":
+            return httpx.Response(
+                200,
+                json={
+                    "models": [
+                        {
+                            "name": "qwen2.5:3b",
+                            "size": 2_000_000_000,
+                            "size_vram": 1_640_000_000,
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(404)
+
+    with httpx.Client(transport=httpx.MockTransport(ps_handler)) as ps_cli:
+        assert stage_c_runner.query_ollama_gpu_placement("http://127.0.0.1:11434", "qwen2.5:3b", client=ps_cli) == "82% GPU / 18% CPU"
+        assert stage_c_runner.query_ollama_gpu_placement("http://127.0.0.1:11434", "other:7b", client=ps_cli) == "unloaded"
+        assert query_ollama_gpu_placement(ps_cli, "http://127.0.0.1:11434", "qwen2.5:3b") == "82% GPU / 18% CPU"
+
+    # 2. Stubbed record_run: faultinjector status + episodes.jsonl + raw log + approval GET + /api/ps.
+    episodes_path = tmp_path / "episodes.jsonl"
+    raw_log_dir = tmp_path / "raw"
+    raw_log_dir.mkdir()
+    results_path = tmp_path / "stage_c_results.json"
+
+    inc_id = "inc_live_20261215T060000Z_abc123"
+    episodes_path.write_text(
+        json.dumps(
+            {
+                "event": "incident_submitted",
+                "case_id": "live_20261215T060000Z",
+                "approval_incident_id": inc_id,
+                "detected_at": "2026-12-15T06:00:00+00:00",
+                "investigation_started": "2026-12-15T06:00:00+00:00",
+                "diagnosis_ready": "2026-12-15T06:00:09+00:00",
+                "submitted_at": "2026-12-15T06:00:09.100000+00:00",
+                "time_to_diagnosis_s": 9.0,
+                "llm_seconds": 8.9,
+                "time_to_submission_s": 9.1,
+                "prompt_tokens": 1605,
+                "fallback_used": False,
+                "category": "bad_deploy",
+                "affected_service": "frontend",
+                "proposed_action": "restart_service",
+                "confidence": 0.8,
+                "rule_evidence_score": 0.863,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (raw_log_dir / "monitor_live_20261215T060000Z.jsonl").write_text(
+        json.dumps(
+            {
+                "load_duration_ms": 4200.0,
+                "prompt_eval_duration_ms": 650.0,
+                "eval_duration_ms": 2000.0,
+                "eval_tokens_per_sec": 60.5,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        stage_c_runner,
+        "read_faultinjector_status",
+        lambda: {"fault_name": "bad_deploy_5xx", "injected_at": "2026-12-15T05:59:35+00:00", "raw": ""},
+    )
+
+    def stub_http(request: httpx.Request) -> httpx.Response:
+        if request.url.path == f"/api/incidents/{inc_id}":
+            return httpx.Response(
+                200,
+                json={
+                    "id": inc_id,
+                    "status": "not_recovered",
+                    "diagnosis": {
+                        "root_cause_category": "bad_deploy",
+                        "affected_service": "frontend",
+                        "proposed_action": {"action": "restart_service", "target_service": "frontend"},
+                        "confidence": 0.8,
+                        "rule_evidence_score": 0.863,
+                    },
+                    "verification_result": {"outcome": "not_recovered", "reasons": ["5xx 31%"]},
+                },
+            )
+        if request.url.path == "/api/ps":
+            return httpx.Response(
+                200,
+                json={"models": [{"name": "qwen2.5:3b", "size": 1000, "size_vram": 1000}]},
+            )
+        return httpx.Response(404)
+
+    with httpx.Client(transport=httpx.MockTransport(stub_http)) as cli:
+        rec = stage_c_runner.record_run(
+            run_label="bad_deploy_run1",
+            scenario="bad_deploy_5xx",
+            run_kind="fault_run1",
+            episodes_path=episodes_path,
+            raw_log_dir=raw_log_dir,
+            results_path=results_path,
+            http_client=cli,
+        )
+
+    assert rec["playbook_action"] == "rollback_deployment"
+    assert rec["registry_correct_fix"] == "rollback_deployment"
+    assert rec["llm_action_matches_fix"] is False
+    assert rec["playbook_matches_fix"] is True
+    assert rec["load_duration_ms"] == 4200.0
+    assert rec["prompt_eval_duration_ms"] == 650.0
+    assert rec["eval_duration_ms"] == 2000.0
+    assert rec["eval_tokens_per_sec"] == 60.5
+    assert rec["gpu_placement"] == "100% GPU"
+
+    # 3. Backfill a legacy record lacking gpu_placement and verify "n/a (recorded before this change)".
+    legacy_path = tmp_path / "legacy.json"
+    legacy_path.write_text(
+        json.dumps(
+            [
+                {
+                    "run_label": "legacy_run1",
+                    "scenario": "bad_deploy",
+                    "category": "bad_deploy",
+                    "proposed_action": "restart_service",
+                    "approval_incident_id": inc_id,
+                    "time_to_detect_s": 30.0,
+                    "time_to_diagnosis_s": 10.0,
+                    "llm_seconds": 9.8,
+                    "confidence": 0.8,
+                    "rule_evidence_score": 0.86,
+                    "fallback_used": False,
+                    "approval_status": "not_recovered",
+                    "verification_outcome": "not_recovered",
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    backfilled = stage_c_runner.backfill_existing_records(
+        results_path=legacy_path,
+        episodes_path=episodes_path,
+        raw_log_dir=raw_log_dir,
+    )
+    assert backfilled[0]["playbook_action"] == "rollback_deployment"
+    assert backfilled[0]["registry_correct_fix"] == "rollback_deployment"
+    assert backfilled[0]["llm_action_matches_fix"] is False
+    assert backfilled[0]["playbook_matches_fix"] is True
+    assert backfilled[0]["load_duration_ms"] == 4200.0
+    assert backfilled[0]["gpu_placement"] == stage_c_runner.NA_PRIOR_RECORD
+
+    stage_c_runner.print_table(results_path=legacy_path)
+    tbl_out = capsys.readouterr().out
+    assert "legacy_run1" in tbl_out
+    assert "pb=rollback_deployment" in tbl_out
+    assert "fix=rollback_deployment" in tbl_out
+    assert "tps=60.5" in tbl_out
+    assert "n/a (recorded before this change)" in tbl_out
+
+    # 4. submit_manual_proposal helper posts valid Diagnosis JSON with X-Session-Token.
+    seen_posts: list[dict[str, Any]] = []
+
+    def submit_handler(request: httpx.Request) -> httpx.Response:
+        seen_posts.append({"headers": dict(request.headers), "body": json.loads(request.content.decode())})
+        return httpx.Response(200, json={"id": "manual_1"})
+
+    with httpx.Client(transport=httpx.MockTransport(submit_handler)) as s_cli:
+        created = stage_c_runner.submit_manual_proposal(
+            service="payments",
+            action="rollback_deployment",
+            token="tok-123",
+            http_client=s_cli,
+        )
+    assert created["id"] == "manual_1"
+    assert seen_posts[0]["headers"]["x-session-token"] == "tok-123"
+    assert seen_posts[0]["body"]["diagnosis"]["proposed_action"]["action"] == "rollback_deployment"
 
 
 @pytest.mark.docker
