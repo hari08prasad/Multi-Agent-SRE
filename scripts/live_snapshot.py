@@ -58,12 +58,21 @@ def record_live_snapshot(
     step_seconds: int = 15,
     snapshots_dir: Path = DEFAULT_SNAPSHOTS_DIR,
     sleep_fn: Any = time.sleep,
+    now_fn: Any = None,
 ) -> Path:
     """Record a read-only live snapshot of the current Docker stack in cases_real format."""
     steps = max(4, duration_seconds // max(1, step_seconds))
+    clock = now_fn or (lambda: datetime.now(timezone.utc))
     inspect_prev = docker_inspect_services()
+    if inspect_prev is None:
+        raise RuntimeError("docker_inspect_services() returned None; ensure Docker is running.")
     stats_0 = docker_stats_memory()
-    _, prev_raw = _scrape_all_services({}, stats_0, inspect_prev)
+    if stats_0 is None:
+        raise RuntimeError("docker_stats_memory() returned None; ensure Docker is running.")
+    scraped_0 = _scrape_all_services({}, stats_0, inspect_prev)
+    if not scraped_0 or scraped_0[1] is None:
+        raise RuntimeError("Initial live scrape returned no data from shop services.")
+    _, prev_raw = scraped_0
 
     metrics_by_svc: dict[str, dict[str, list[dict[str, Any]]]] = {
         svc: {
@@ -77,7 +86,7 @@ def record_live_snapshot(
         for svc in SERVICES
     }
 
-    start_ts = datetime.now(timezone.utc)
+    start_ts = clock()
     print(
         f"[{case_id}] Recording read-only live snapshot: {steps} buckets x {step_seconds}s "
         f"(~{steps * step_seconds}s)...",
@@ -87,10 +96,17 @@ def record_live_snapshot(
     with _prevent_windows_sleep():
         for idx in range(steps):
             sleep_fn(float(step_seconds))
-            tick_ts = datetime.now(timezone.utc)
+            tick_ts = clock()
             insp = docker_inspect_services()
+            if insp is None:
+                raise RuntimeError("docker_inspect_services() returned None during snapshot.")
             stats = docker_stats_memory()
-            sample, prev_raw = _scrape_all_services(prev_raw, stats, insp)
+            if stats is None:
+                raise RuntimeError("docker_stats_memory() returned None during snapshot.")
+            scraped = _scrape_all_services(prev_raw, stats, insp)
+            if not scraped or scraped[0] is None:
+                raise RuntimeError("Live service scrape returned None during snapshot.")
+            sample, prev_raw = scraped
             for svc in SERVICES:
                 for m_name, val in sample[svc].items():
                     metrics_by_svc[svc][m_name].append(
@@ -105,10 +121,28 @@ def record_live_snapshot(
                 flush=True,
             )
 
-    end_ts = datetime.now(timezone.utc)
+    end_ts = clock()
     inspect_end = docker_inspect_services()
+    if inspect_end is None:
+        raise RuntimeError("docker_inspect_services() returned None at end of snapshot.")
     changes = _diff_inspect_to_changes(inspect_prev, inspect_end, end_ts)
     logs = _collect_docker_logs(start_ts, end_ts)
+    if logs is None:
+        raise RuntimeError("_collect_docker_logs() returned None during snapshot.")
+
+    # Fail clearly if every HTTP shop service returned zero memory and zero requests (stack down).
+    http_services = ("frontend", "inventory", "payments", "checkout")
+    has_any_telemetry = any(
+        pt["value"] > 0
+        for svc in http_services
+        for metric_name in ("http_requests_total", "process_memory_bytes")
+        for pt in metrics_by_svc[svc][metric_name]
+    )
+    if not has_any_telemetry:
+        raise RuntimeError(
+            "No live telemetry collected from shop services (frontend/inventory/payments/checkout); "
+            "verify the Docker shop stack is running."
+        )
 
     removed_words: list[str] = []
     metrics_payload = _redact_obj(
@@ -215,6 +249,8 @@ def investigate_and_submit(
     )
     resp.raise_for_status()
     created = resp.json()
+    if not isinstance(created, dict) or "id" not in created:
+        raise RuntimeError(f"Approval service returned unexpected payload: {created!r}")
     print(
         f"[{case_id}] Submitted to approval service: id={created['id']} "
         f"status={created['status']} action_hash={created.get('action_hash')}"

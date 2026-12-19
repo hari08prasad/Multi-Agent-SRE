@@ -1,0 +1,11 @@
+apiVersion: 1
+
+providers:
+  - name: Agentic SRE
+    orgId: 1
+    folder: Agentic SRE
+    type: file
+    disableDeletion: false
+    editable: true
+    options:
+      path: /etc/grafana/provisioning/dashboards

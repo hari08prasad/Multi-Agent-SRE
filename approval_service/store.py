@@ -59,10 +59,19 @@ class IncidentStore:
                     execution_result_json TEXT,
                     verification_result_json TEXT,
                     escalated INTEGER NOT NULL DEFAULT 0,
-                    baseline_metrics_json TEXT NOT NULL DEFAULT '{}'
+                    baseline_metrics_json TEXT NOT NULL DEFAULT '{}',
+                    timeline_json TEXT NOT NULL DEFAULT '{}'
                 );
                 """
             )
+            cols = {
+                r["name"]
+                for r in conn.execute("PRAGMA table_info(incidents);").fetchall()
+            }
+            if "timeline_json" not in cols:
+                conn.execute(
+                    "ALTER TABLE incidents ADD COLUMN timeline_json TEXT NOT NULL DEFAULT '{}';"
+                )
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS execution_history (
@@ -105,6 +114,7 @@ class IncidentStore:
         baselines = {
             svc: ServiceBaseline.model_validate(vals) for svc, vals in raw_baselines.items()
         }
+        raw_timeline = json.loads(row["timeline_json"] or "{}") if "timeline_json" in row.keys() else {}
         return IncidentRecord(
             id=row["id"],
             created_at=datetime.fromisoformat(row["created_at"]),
@@ -122,12 +132,14 @@ class IncidentStore:
             verification_result=ver_res,
             escalated=bool(row["escalated"]),
             baseline_metrics=baselines,
+            timeline=raw_timeline,
         )
 
     def create_incident(self, record: IncidentRecord) -> IncidentRecord:
         baselines_json = json.dumps(
             {k: v.model_dump(mode="json") for k, v in record.baseline_metrics.items()}
         )
+        timeline_json = json.dumps(record.timeline or {})
         with self._connect() as conn:
             conn.execute(
                 """
@@ -136,8 +148,8 @@ class IncidentStore:
                     approved_by, approved_at, expires_at, approval_used,
                     rejected_by, rejection_reason, dry_run,
                     execution_result_json, verification_result_json,
-                    escalated, baseline_metrics_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                    escalated, baseline_metrics_json, timeline_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                 """,
                 (
                     record.id,
@@ -158,6 +170,7 @@ class IncidentStore:
                     else None,
                     int(record.escalated),
                     baselines_json,
+                    timeline_json,
                 ),
             )
         return record

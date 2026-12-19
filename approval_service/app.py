@@ -43,6 +43,7 @@ class SubmitIncidentRequest(BaseModel):
     baseline_metrics: dict[str, ServiceBaseline] = Field(default_factory=dict)
     actor: str = "system:live_snapshot"
     incident_id: str | None = None
+    timeline: dict[str, Any] = Field(default_factory=dict)
 
 
 class ApproveRequest(BaseModel):
@@ -191,6 +192,7 @@ def create_app(
                 baseline_metrics=payload.baseline_metrics,
                 actor=payload.actor,
                 incident_id=payload.incident_id,
+                timeline=payload.timeline,
             )
         except Exception as exc:
             raise _map_domain_error(exc) from exc

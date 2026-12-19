@@ -101,6 +101,7 @@ class IncidentRecord(BaseModel):
     verification_result: VerificationReport | None = None
     escalated: bool = False
     baseline_metrics: dict[str, ServiceBaseline] = Field(default_factory=dict)
+    timeline: dict[str, Any] = Field(default_factory=dict)
 
 
 class AuditEntry(BaseModel):

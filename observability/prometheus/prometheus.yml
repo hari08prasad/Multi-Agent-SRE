@@ -1,0 +1,33 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  - job_name: shop-services
+    metrics_path: /metrics
+    scrape_interval: 15s
+    scrape_timeout: 5s
+    static_configs:
+      - targets: ["frontend:8000"]
+        labels:
+          service: frontend
+      - targets: ["inventory:8001"]
+        labels:
+          service: inventory
+      - targets: ["payments:8002"]
+        labels:
+          service: payments
+      - targets: ["checkout:8003"]
+        labels:
+          service: checkout
+
+  - job_name: change-tracker
+    metrics_path: /metrics
+    scrape_interval: 15s
+    scrape_timeout: 5s
+    static_configs:
+      - targets: ["change_tracker:9108"]

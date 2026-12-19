@@ -18,6 +18,7 @@ agentic_sre/data/audit.jsonl
 agentic_sre/data/traces/
 approval_service/data/
 !approval_service/data/.gitkeep
+live_monitor/data/
 evaluation/results/*.png
 evaluation/results/raw/
 evaluation/results/phase3e_gpu_log.jsonl
@@ -27,3 +28,5 @@ faultinjector/.compose.override.yml
 scripts/.capture.override.yml
 ground_truth/*.json
 !ground_truth/.gitkeep
+
+live_monitor/data/

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -11,6 +12,18 @@ CASES_DIR = DATA_DIR / "cases"
 TRACES_DIR = DATA_DIR / "traces"
 PROMPTS_DIR = PACKAGE_DIR / "llm" / "prompts"
 EVALUATION_RAW_DIR = PACKAGE_DIR.parent / "evaluation" / "results" / "raw"
+
+DEFAULT_PROMETHEUS_URL = "http://127.0.0.1:9090"
+DEFAULT_LOKI_URL = "http://127.0.0.1:3100"
+DEFAULT_LIVE_WINDOW_MINUTES = 10
+
+
+def get_backend_mode(explicit: str | None = None) -> str:
+    """Resolve active observability backend (`fake` or `live`, defaulting to `fake`)."""
+    raw = (explicit if explicit is not None else os.getenv("BACKEND", "fake")).strip().lower()
+    if raw not in {"fake", "live"}:
+        raise ValueError(f"Invalid BACKEND '{raw}'. Expected 'fake' or 'live'.")
+    return raw
 
 
 @dataclass(frozen=True)

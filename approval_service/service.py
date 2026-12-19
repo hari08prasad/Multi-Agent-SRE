@@ -60,6 +60,7 @@ class ApprovalService:
         actor: str = "system:detector",
         incident_id: str | None = None,
         now: datetime | None = None,
+        timeline: dict[str, Any] | None = None,
     ) -> IncidentRecord:
         """Validate a Phase 3 Diagnosis, compute its action hash, store it, and audit the proposal."""
         validated_diag = (
@@ -94,6 +95,7 @@ class ApprovalService:
             status=IncidentStatus.PENDING,
             action_hash=action_hash,
             baseline_metrics=parsed_baselines,
+            timeline=dict(timeline or {}),
         )
         self.store.create_incident(record)
         self.audit.append(
@@ -107,6 +109,7 @@ class ApprovalService:
                 "confidence": validated_diag.confidence,
                 "rule_evidence_score": validated_diag.rule_evidence_score,
                 "needs_human_review": validated_diag.needs_human_review,
+                "timeline": dict(timeline or {}),
                 "proposed_action": (
                     validated_diag.proposed_action.model_dump(mode="json")
                     if validated_diag.proposed_action

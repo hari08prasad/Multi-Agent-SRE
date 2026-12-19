@@ -1,34 +1,37 @@
 """Protocol interfaces for read-only observability tools and action building.
 
-Metric Name Mapping (Phase 3 file backend -> Phase 5 Prometheus / Docker):
----------------------------------------------------------------------------
+Metric Name Mapping (Phase 3 file backend -> Phase 5 Prometheus / change_tracker):
+----------------------------------------------------------------------------------
 1. `http_requests_total`
    - Phase 3 (FakeBackend): requests recorded in each 15-second bucket.
-   - Phase 5 (Prometheus):  increase(http_requests_total{service="<svc>"}[15s])
-     from `services/common/metrics.py` (`Counter("http_requests_total", ...)`).
+   - Phase 5 (Prometheus):  sum(http_requests_total{job="shop-services",service="<svc>"})
+     queried over [start-15s, end] and converted to reset-aware 15s deltas
+     (matches capture_case.py without rate()[1m] 2-sample lag; [15s] range vectors return empty at 15s scrape_interval).
 
 2. `http_request_errors_total`
    - Phase 3 (FakeBackend): HTTP 5xx error responses in each 15-second bucket.
-   - Phase 5 (Prometheus):  increase(http_request_errors_total{service="<svc>"}[15s])
-     from `services/common/metrics.py` (`Counter("http_request_errors_total", ...)`).
+   - Phase 5 (Prometheus):  sum(http_request_errors_total{job="shop-services",service="<svc>"})
+     queried over [start-15s, end] and converted to reset-aware 15s deltas (missing healthy series filled with 0.0).
 
 3. `http_request_duration_seconds`
    - Phase 3 (FakeBackend): p95 HTTP request latency in seconds per 15-second bucket.
-   - Phase 5 (Prometheus):  histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{service="<svc>"}[1m])) by (le))
-     from `services/common/metrics.py` (`Histogram("http_request_duration_seconds", ...)`).
+   - Phase 5 (Prometheus):  histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{job="shop-services",service="<svc>"}[1m])))
+     from `services/common/metrics.py` (NaN when zero traffic converted to 0.0).
 
 4. `process_memory_bytes`
    - Phase 3 (FakeBackend): process resident memory (RSS) in bytes at each 15-second step.
-   - Phase 5 (Prometheus):  process_memory_bytes{service="<svc>"}
-     from `services/common/metrics.py` (`Gauge("process_memory_bytes", ...)`).
+   - Phase 5 (Prometheus):  max(process_memory_bytes{job="shop-services",service="<svc>"})
+     from `services/common/metrics.py`.
 
 5. `restart_count`
    - Phase 3 (FakeBackend): cumulative container restarts observed up to each 15-second step.
-   - Phase 5 (Docker/cAdvisor): container_restart_count or `docker inspect` RestartCount.
+   - Phase 5 (Prometheus):  max by (service) (shop_container_restart_count{service="<svc>"})
+     from `change_tracker` (Docker RestartCount; stays 0 on container recreate).
 
 6. `memory_limit_bytes`
    - Phase 3 (FakeBackend): container memory limit in bytes (e.g. 256 MiB or 160 MiB).
-   - Phase 5 (Docker/cAdvisor): container_spec_memory_limit_bytes{container="shop-<svc>"}.
+   - Phase 5 (Prometheus):  max by (service) (shop_container_memory_limit_bytes{service="<svc>"})
+     from `change_tracker`.
 """
 
 from __future__ import annotations

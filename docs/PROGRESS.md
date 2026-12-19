@@ -103,4 +103,28 @@
 - **Hash-bound single-use approvals**: Prevents TOCTOU/parameter swaps between what the human saw in the UI and what the executor runs.
 - **No auto-retry on `not_recovered`**: If a remediation (such as restarting a memory-leaking service) does not fix the underlying fault, `Verifier` flags `not_recovered` (e.g., memory climbing again) and escalates to a human instead of looping.
 - **Honest interim snapshot limits**: `scripts/live_snapshot.py` records ~3 minutes of the current stack without a prior quiet baseline, so faults requiring a quiet-vs-active baseline comparison (like `traffic_spike`) are harder to detect until Phase 5 adds live Prometheus queries.
-phase 4 approval.
+
+## Phase 5 Stage A & Stage B — Observability Stack Fixes, `LiveBackend` & Live Parity
+
+### What was built
+- **Stage A stack fixes (`docker-compose.observability.yml`, `observability/`)**:
+  - Removed `cadvisor` (`obs-cadvisor`) and its Prometheus job (it exposed no per-container `shop-*` labels on Docker Desktop WSL2); per-container metrics come from `change_tracker`.
+  - Fixed the Grafana "Container Uptime" panel from `time() - sum by (service) (shop_container_start_time_seconds)` (`unit: s`, which produced ~63.4-year `time() - 0` artifacts when pre-start `StartedAt` was `0`) to `clamp_min(time() - max by (service) (shop_container_start_time_seconds > 0), 0)` (`unit: dtdurations`), and suppressed `0.0` `started_epoch` emission in `tracker.py`.
+  - Enforced `com.docker.compose.project=agentic-sre` filtering in Python inside `tracker.py` `poll_once`, expanded `redact_env_value` to check both env var names and values (plus URL credentials), and aligned unset env var `before`/`after` values to `None`.
+- **Stage B live backend (`agentic_sre/tools/live_backend.py`, `config.py`, `cli.py`, `interfaces.py`)**:
+  - Implemented `PrometheusBackend`, `LokiBackend`, and `LiveBackend` over the `ObservabilityBackend` protocol using read-only `httpx` GET requests with retries, timeouts, explicit `[start, end]` windows, 15s grid resampling, untrusted-text sanitization, and `BACKEND=fake|live` selection (default `fake`).
+  - Uses `shop_container_restart_count` (never start-time changes) for restarts, `process_memory_bytes` + `shop_container_memory_limit_bytes` for memory rules, reset-aware raw counter deltas for `http_requests_total` / `http_request_errors_total` (avoiding `increase[15s]` empty series and `rate[1m]` 2-sample lag), transient 1–2 bucket recreate-gap bridging on `process_memory_bytes`, and `ERROR|WARNING|CRITICAL`-first LogQL retrieval.
+- **Tests & Parity (`tests/test_phase5_observability.py`, `scripts/live_parity_check.py`)**:
+  - Added stubbed unit tests for Stage A scoping/redaction/panel config and Stage B `LiveBackend`, resampling, change-event parity, log-sampling parity (`sample_log_entries`), CLI `--backend live`, and live-path prompt-injection safety.
+  - Verified 7/7 live parity (`healthy` + all 6 faults) between `scripts/capture_case.py` (`FakeBackend`) and `LiveBackend` on identical `[start, end]` windows (`detected_at` within `-5.50s` to `+9.52s`, exact match on incident opened/closed, suspect ranking, trigger signals, root cause category, affected service, and proposed action), plus `qwen2.5:3b` `prompt_eval_count + 400 <= 4096` with `prompt_shrunk=False` across all 6 faults.
+- **Stage C live monitor & tests (`live_monitor/`, `scripts/stage_c_runner.py`, `tests/test_phase5_live_monitor.py`)**:
+  - Built `live_monitor` (`LiveMonitor`, `MonitorConfig`, CLI `python -m live_monitor`) polling every 15s over an explicit sliding window with warm-up, de-duplication against active approval incidents, cooldown + baseline floor advancement, `qwen2.5:3b` diagnosis, and `timeline` (`detected_at`, `investigation_started`, `diagnosis_ready`, `submitted_at`) submission to `approval_service`.
+  - Added optional `timeline` persistence in `approval_service` (`IncidentRecord`, `IncidentStore`), hermetic fixes for `tests/test_phase4_live_snapshot.py`, Stage C isolation/stubbed-HTTP/docker tests, and updated `CONCEPTS.md`, `ARCHITECTURE.md`, and `RUNBOOK.md`.
+
+## Phase 5 Stage C Close-Out — Live Closed-Loop Evaluation (`qwen2.5:3b`, `BACKEND=live`)
+
+### What was measured & documented (`docs/STAGE_C_RESULTS.md`, `evaluation/results/stage_c_summary.csv`, `stage_c_summary.md`)
+- **12 automated live fault runs (6 faults x 2 runs, `19.14–46.39s` detection, `0` fallbacks)**: `12/12` affected service, `11/12` root-cause category, `12/12` `ACTION_PLAYBOOK` match, and `3/12` LLM action match (`qwen2.5:3b` proposed `restart_service` on `11/12` runs with fixed `0.8` confidence vs. `0.481–0.899` `rule_evidence_score`). Run 1 executed the LLM's `proposed_action` unchanged (`0/6` automated recoveries: `4` `not_recovered`, `2` `failed` `/health` timeouts on `db_pool_exhaustion_run1` and `crash_loop_run1`); Run 2 validated UI rejection.
+- **Manual `memory_leak` action comparison**: Verified `rollback_deployment` -> `recovered` (`0.04 MiB/min` slope, `0` restarts) vs. `restart_service` -> `not_recovered` (`+8.38 MiB/min`, `1` restart), documenting the gap against `faultinjector/registry.py` (`restart_service`, kept unchanged).
+- **Non-fault checks**: `30`-minute live healthy window produced `0` false alarms; `benign_restart` (`138.03s`, clean `docker compose restart` keeping `RestartCount=0`) and `benign_version_bump` (`146.95s`, `frontend v1.0.0 -> v1.0.1`) each produced `0` incidents.
+- **Latency telemetry**: Warm `qwen2.5:3b` (`100% GPU`, `n=8`) completed LLM inference in `4.329–4.904s` vs. `9.368–13.453s` when model loading occurred (`n=4`).
