@@ -120,3 +120,11 @@
 - **Stage C live monitor & tests (`live_monitor/`, `scripts/stage_c_runner.py`, `tests/test_phase5_live_monitor.py`)**:
   - Built `live_monitor` (`LiveMonitor`, `MonitorConfig`, CLI `python -m live_monitor`) polling every 15s over an explicit sliding window with warm-up, de-duplication against active approval incidents, cooldown + baseline floor advancement, `qwen2.5:3b` diagnosis, and `timeline` (`detected_at`, `investigation_started`, `diagnosis_ready`, `submitted_at`) submission to `approval_service`.
   - Added optional `timeline` persistence in `approval_service` (`IncidentRecord`, `IncidentStore`), hermetic fixes for `tests/test_phase4_live_snapshot.py`, Stage C isolation/stubbed-HTTP/docker tests, and updated `CONCEPTS.md`, `ARCHITECTURE.md`, and `RUNBOOK.md`.
+
+## Phase 5 Stage C Close-Out — Live Closed-Loop Evaluation (`qwen2.5:3b`, `BACKEND=live`)
+
+### What was measured & documented (`docs/STAGE_C_RESULTS.md`, `evaluation/results/stage_c_summary.csv`, `stage_c_summary.md`)
+- **12 automated live fault runs (6 faults x 2 runs, `19.14–46.39s` detection, `0` fallbacks)**: `12/12` affected service, `11/12` root-cause category, `12/12` `ACTION_PLAYBOOK` match, and `3/12` LLM action match (`qwen2.5:3b` proposed `restart_service` on `11/12` runs with fixed `0.8` confidence vs. `0.481–0.899` `rule_evidence_score`). Run 1 executed the LLM's `proposed_action` unchanged (`0/6` automated recoveries: `4` `not_recovered`, `2` `failed` `/health` timeouts on `db_pool_exhaustion_run1` and `crash_loop_run1`); Run 2 validated UI rejection.
+- **Manual `memory_leak` action comparison**: Verified `rollback_deployment` -> `recovered` (`0.04 MiB/min` slope, `0` restarts) vs. `restart_service` -> `not_recovered` (`+8.38 MiB/min`, `1` restart), documenting the gap against `faultinjector/registry.py` (`restart_service`, kept unchanged).
+- **Non-fault checks**: `30`-minute live healthy window produced `0` false alarms; `benign_restart` (`138.03s`, clean `docker compose restart` keeping `RestartCount=0`) and `benign_version_bump` (`146.95s`, `frontend v1.0.0 -> v1.0.1`) each produced `0` incidents.
+- **Latency telemetry**: Warm `qwen2.5:3b` (`100% GPU`, `n=8`) completed LLM inference in `4.329–4.904s` vs. `9.368–13.453s` when model loading occurred (`n=4`).

@@ -54,6 +54,11 @@ Live capture (`scripts/capture_case.py`) sits strictly outside `agentic_sre/` an
 - **Deterministic injector repeats**: Repeat runs (`run 1`, `run 2`) inject the same deterministic `faultinjector` overrides, so standard real runs exhibit low variance across repeats.
 - **Single-fault real captures**: Overlapping multi-fault scenarios exist in the synthetic suite (`case_b17`), while real Docker captures (`cases_real/`) cover single faults, decoys, benign operations, and intensity variants (not simultaneous overlapping Docker faults).
 - **Fixed detector threshold trade-off**: A `1.0s` p95 threshold avoids false alarms on healthy/benign traffic but misses milder latency regressions below `1.0s` (`variant_slow_dependency_800ms` peaked at `0.972s` p95).
+- **Small 3B model action bias & uncalibrated confidence (Stage C)**: In live closed-loop evaluation (`qwen2.5:3b`, `12` automated runs), the model chose `restart_service` in `11/12` runs (matching `registry_correct_fix` in `3/12`), while `ACTION_PLAYBOOK` matched `12/12`; LLM confidence was `0.8` across all `12` runs whereas `rule_evidence_score` ranged `0.481–0.899`.
+- **Warm vs. cold Ollama load latency**: Warm `qwen2.5:3b` (`100% GPU`) took `4.33–4.90s` (`n=8`), whereas `4` calls triggering VRAM model loading took `9.37–13.45s` (`load_duration_ms` `4,417–8,347ms`).
+- **`memory_leak` registry label vs. verified fix**: `faultinjector/registry.py` lists `restart_service` for `memory_leak` (kept unchanged), which failed verification in both automated Run 1 and manual comparison (`+8.38` to `+11.90 MiB/min`, 1 OOM restart), while `rollback_deployment` recovered (`0.04 MiB/min`, `0` restarts).
+- **`scale_service` fixed-port Compose limit & small `n`**: Base `docker-compose.yml` binds fixed host ports (`8000`–`8003`) and `container_name`s, so `scale_service` `>1` fails with port/name conflicts; live evaluation covers `n=12` automated fault runs (`2` repeats x `6` faults), `2` manual comparisons, `2` benign events, and `1` 30-minute healthy window.
+- **Clean restart vs. `RestartCount`**: Operational `docker compose restart` (`benign_restart`) keeps Docker `RestartCount=0` and emits no crash-restart change events (`RestartCount` increments only on container crashes restarted by policy).
 
 ```mermaid
 flowchart TD
